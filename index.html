@@ -223,20 +223,14 @@
             </form>
           </div>
 
-          <!-- CARD DE ESTUDO DO DIA (DIVISÃO PARETO) -->
+          <!-- CARD DE ESTUDO DO DIA (AUTOMÁTICO DO CICLO) -->
           <div id="plano-dia-box" class="plano-dia-box hidden">
             <div class="plano-dia-header">
               <div>
-                <strong>🎯 Plano do Dia (Divisão Pareto)</strong>
+                <strong>🎯 Plano do Dia</strong>
                 <small id="plano-dia-resumo" style="color:var(--muted); margin-left:6px;"></small>
               </div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                <label style="flex-direction:row; align-items:center; gap:6px; color:var(--muted);">
-                  Tempo disponível (min):
-                  <input type="number" id="plano-dia-minutos" min="10" value="60" oninput="renderPlanoDia()" style="width:74px; padding:4px 6px;" />
-                </label>
-                <button type="button" class="btn btn-ghost" style="padding:4px 10px;" onclick="limparPlanoDia()">Limpar</button>
-              </div>
+              <button type="button" class="btn btn-ghost" style="padding:4px 10px;" onclick="limparPlanoDia()">Limpar</button>
             </div>
             <div id="plano-dia-lista" class="plano-dia-lista"></div>
           </div>
@@ -266,7 +260,7 @@
             <table>
               <thead>
                 <tr>
-                  <th title="Marque para adicionar ao Plano do Dia (Pareto)">Hoje</th>
+                  <th title="Marque para adicionar ao Plano do Dia">Hoje</th>
                   <th>Concluído</th>
                   <th>Bloco</th>
                   <th>Assunto</th>
