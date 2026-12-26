@@ -47,7 +47,6 @@
     <main class="container">
       <!-- ABA 1: DASHBOARD -->
       <section id="tab-dashboard" class="tab-content active">
-        <!-- MISSÃO DE HOJE (CICLO + ATRASADOS) -->
         <div class="card" id="card-missao-hoje" style="border-left: 4px solid var(--primary);">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
             <h3 style="margin:0;">📅 Missão de Hoje — <span id="missao-hoje-titulo">Carregando...</span></h3>
@@ -77,7 +76,7 @@
         </div>
       </section>
 
-      <!-- ABA 2: CICLO DE ESTUDOS SEMANAL -->
+      <!-- ABA 2: CICLO DE ESTUDOS SEMANAL (POR ASSUNTO) -->
       <section id="tab-ciclo" class="tab-content">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -104,7 +103,9 @@
               <option value="6">Sábado</option>
               <option value="7">Domingo</option>
             </select>
-            <select id="ciclo-materia" required></select>
+            <select id="ciclo-assunto" required>
+              <option value="">Selecione o assunto...</option>
+            </select>
             <select id="ciclo-tipo">
               <option value="Questões / Ativo">Questões / Ativo</option>
               <option value="Leitura / Passivo">Leitura / Passivo</option>
@@ -154,41 +155,68 @@
           <h3>Histórico Recente</h3>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Data</th><th>Assunto / Tópico</th><th>Tipo</th><th>Tempo</th><th>Questões</th><th>%</th></tr></thead>
+              <thead>
+                <tr><th>Data</th><th>Assunto / Tópico</th><th>Tipo</th><th>Tempo</th><th>Questões</th><th>%</th><th></th></tr>
+              </thead>
               <tbody id="tabela-sessoes"></tbody>
             </table>
           </div>
         </div>
       </section>
 
-      <!-- ABA 4: BANCO DE MATÉRIAS + IMPORTADOR EXCEL -->
+      <!-- ABA 4: BANCO DE MATÉRIAS (COM FORM RECOLHÍVEL + FILTROS DINÂMICOS) -->
       <section id="tab-materias" class="tab-content">
         <div class="card">
           <div class="card-header">
-            <h3>Banco de Matérias</h3>
+            <h3>Banco de Matérias <small id="materias-contador" style="color:var(--muted); font-weight:400;"></small></h3>
             <div class="actions">
+              <button type="button" class="btn btn-primary" onclick="toggleFormMateria()">+ Nova Matéria</button>
               <button class="btn btn-ghost" onclick="baixarModeloExcel()">Baixar Modelo (.xlsx)</button>
-              <label class="btn btn-primary file-btn">
+              <label class="btn btn-ghost file-btn">
                 Subir Excel (.xlsx)
                 <input type="file" id="input-excel" accept=".xlsx,.xls,.csv" onchange="importarExcel(event)" hidden />
               </label>
             </div>
           </div>
 
-          <form id="form-materia" class="inline-form" onsubmit="adicionarMateria(event)">
-            <input type="text" id="mat-bloco" placeholder="Bloco (B1)" />
-            <input type="text" id="mat-assunto" placeholder="Assunto (Ex: Redes)" required />
-            <input type="text" id="mat-topico" placeholder="Tópico (Ex: Modelo OSI)" required />
-            <input type="text" id="mat-subtopico" placeholder="Subtópico" />
-            <select id="mat-cobranca">
+          <!-- FORMULÁRIO RECOLHÍVEL -->
+          <div id="wrap-form-materia" class="collapsible-form hidden">
+            <form id="form-materia" class="inline-form" style="margin-bottom:0;" onsubmit="adicionarMateria(event)">
+              <input type="text" id="mat-bloco" placeholder="Bloco (B1)" />
+              <input type="text" id="mat-assunto" placeholder="Assunto (Ex: Redes)" required />
+              <input type="text" id="mat-topico" placeholder="Tópico (Ex: Modelo OSI)" required />
+              <input type="text" id="mat-subtopico" placeholder="Subtópico" />
+              <select id="mat-cobranca">
+                <option value="Altíssima">Altíssima</option>
+                <option value="Alta" selected>Alta</option>
+                <option value="Média">Média</option>
+                <option value="Baixa">Baixa</option>
+              </select>
+              <input type="number" id="mat-frequencia" step="0.01" min="0" max="100" placeholder="% Prova" />
+              <button type="submit" class="btn btn-primary">Salvar</button>
+            </form>
+          </div>
+
+          <!-- FILTROS DINÂMICOS -->
+          <div class="filter-bar">
+            <input type="text" id="filtro-mat-busca" placeholder="🔍 Buscar tópico, subtópico ou bloco..." oninput="renderMateriasTabela()" />
+            <select id="filtro-mat-assunto" onchange="renderMateriasTabela()">
+              <option value="">Todos os assuntos</option>
+            </select>
+            <select id="filtro-mat-cobranca" onchange="renderMateriasTabela()">
+              <option value="">Toda cobrança</option>
               <option value="Altíssima">Altíssima</option>
-              <option value="Alta" selected>Alta</option>
+              <option value="Alta">Alta</option>
               <option value="Média">Média</option>
               <option value="Baixa">Baixa</option>
             </select>
-            <input type="number" id="mat-frequencia" step="0.01" min="0" max="100" placeholder="% Prova" />
-            <button type="submit" class="btn btn-primary">+</button>
-          </form>
+            <select id="filtro-mat-status" onchange="renderMateriasTabela()">
+              <option value="">Todos os status</option>
+              <option value="pendente">Pendentes</option>
+              <option value="concluido">Concluídos</option>
+            </select>
+            <button type="button" class="btn btn-ghost" onclick="limparFiltrosMaterias()">Limpar</button>
+          </div>
 
           <div class="table-wrap">
             <table>
