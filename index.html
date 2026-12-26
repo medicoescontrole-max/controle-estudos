@@ -47,7 +47,14 @@
         <div class="card" id="card-missao-hoje" style="border-left: 4px solid var(--primary);">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
             <h3 style="margin:0;">📅 Missão de Hoje — <span id="missao-hoje-titulo">Carregando...</span></h3>
-            <small id="missao-hoje-meta" style="color:var(--muted); font-weight:600;"></small>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div class="missao-filtros">
+                <button type="button" class="btn-filtro-missao active" data-filtro="hoje" onclick="setFiltroMissao('hoje')">Hoje</button>
+                <button type="button" class="btn-filtro-missao" data-filtro="atrasados" onclick="setFiltroMissao('atrasados')">Atrasados <span id="count-atrasados"></span></button>
+                <button type="button" class="btn-filtro-missao" data-filtro="todos" onclick="setFiltroMissao('todos')">Todos (c/ futuros)</button>
+              </div>
+              <small id="missao-hoje-meta" style="color:var(--muted); font-weight:600;"></small>
+            </div>
           </div>
           <div id="missao-hoje-lista"></div>
         </div>
