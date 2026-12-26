@@ -29,7 +29,10 @@
       <div class="topbar-left">
         <button class="btn btn-ghost" onclick="voltarLobby()">← Trocar Frente</button>
         <h2 id="frente-ativa-titulo">Carregando...</h2>
-        <button class="btn btn-ghost" onclick="abrirModalConfig()" title="Configurar ou excluir frente">⚙️ Configurar</button>
+        <div class="topbar-actions">
+          <button class="btn btn-ghost" id="btn-tema" onclick="alternarTema()" title="Trocar cor do tema">🎨 Azul</button>
+          <button class="btn btn-ghost" onclick="abrirModalConfig()" title="Configurar ou excluir frente">⚙️ Configurar</button>
+        </div>
       </div>
       <nav class="tabs">
         <button class="tab active" data-tab="dashboard" onclick="trocarAba('dashboard')">Dashboard</button>
@@ -45,10 +48,10 @@
       <!-- ABA 1: DASHBOARD -->
       <section id="tab-dashboard" class="tab-content active">
         <!-- MISSÃO DE HOJE (CICLO + ATRASADOS) -->
-        <div class="card" id="card-missao-hoje" style="margin-bottom: 16px; border-left: 5px solid #2563eb;">
+        <div class="card" id="card-missao-hoje" style="border-left: 4px solid var(--primary);">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
             <h3 style="margin:0;">📅 Missão de Hoje — <span id="missao-hoje-titulo">Carregando...</span></h3>
-            <small id="missao-hoje-meta" style="color:#475569; font-weight:600;"></small>
+            <small id="missao-hoje-meta" style="color:var(--muted); font-weight:600;"></small>
           </div>
           <div id="missao-hoje-lista"></div>
         </div>
@@ -80,11 +83,11 @@
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
             <div>
               <h3 style="margin:0;">Ciclo de Estudos Semanal</h3>
-              <small id="ciclo-resumo" style="color:#64748b;"></small>
+              <small id="ciclo-resumo" style="color:var(--muted);"></small>
             </div>
             <div style="display:flex; align-items:center; gap:8px; font-size:0.9rem;">
-              <span>Regra de tempo:</span>
-              <select id="ciclo-regra" onchange="renderCiclo()">
+              <span style="color:var(--muted);">Regra de tempo:</span>
+              <select id="ciclo-regra" onchange="renderCiclo()" style="width:auto;">
                 <option value="pareto" selected>Proporcional ao peso (Pareto)</option>
                 <option value="igual">Divisão igual</option>
               </select>
@@ -277,11 +280,11 @@
         </div>
       </form>
 
-      <hr style="margin: 20px 0; border: 0; border-top: 1px solid #e2e8f0;" />
+      <hr style="margin: 20px 0; border: 0; border-top: 1px solid var(--border);" />
 
-      <div style="background: #fef2f2; border: 1px solid #fecaca; padding: 12px; border-radius: 8px;">
-        <h4 style="color: #991b1b; margin: 0 0 6px 0;">⚠️ Zona de Perigo: Excluir Frente</h4>
-        <p style="font-size: 0.85rem; color: #7f1d1d; margin: 0 0 10px 0;">
+      <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.35); padding: 12px; border-radius: 8px;">
+        <h4 style="color: #f87171; margin: 0 0 6px 0;">⚠️ Zona de Perigo: Excluir Frente</h4>
+        <p style="font-size: 0.85rem; color: var(--muted); margin: 0 0 10px 0;">
           <strong>Atenção:</strong> excluir esta frente apaga <strong>permanentemente</strong> do banco de dados todas as <strong>matérias, sessões de estudo, histórico de questões, ciclo semanal e pesos do edital</strong>. Esta ação não pode ser desfeita.<br><br>
           Para sua segurança, um backup completo em <strong>Excel (.xlsx)</strong> será baixado automaticamente antes da exclusão.
         </p>
