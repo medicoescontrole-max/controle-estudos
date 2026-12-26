@@ -28,7 +28,7 @@ const fmtMin = (m) => `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`;
 
 function getInicioSemanaStr() {
   const agora = new Date();
-  const diaSem = agora.getDay() || 7; // 1=Seg ... 7=Dom
+  const diaSem = agora.getDay() || 7;
   const inicioSem = new Date(agora);
   inicioSem.setDate(agora.getDate() - diaSem + 1);
   return inicioSem.toISOString().slice(0, 10);
@@ -40,7 +40,7 @@ function aplicarTema(tema) {
   const btn = document.getElementById('btn-tema');
   if (btn) btn.textContent = TEMAS_LABEL[tema] || '🎨 Azul';
   localStorage.setItem('controle_estudos_tema', tema);
-  if (frenteAtiva) renderDashboard(); // Atualiza cores dos gráficos ao trocar o tema
+  if (frenteAtiva) renderDashboard();
 }
 
 function alternarTema() {
@@ -120,7 +120,23 @@ async function carregarDadosFrente() {
   renderRevisoes();
 }
 
-// === MATÉRIAS & EXCEL ===
+// === MATÉRIAS, FILTRO DINÂMICO & EXCEL ===
+function toggleFormMateria() {
+  const wrap = document.getElementById('wrap-form-materia');
+  wrap.classList.toggle('hidden');
+  if (!wrap.classList.contains('hidden')) {
+    document.getElementById('mat-assunto')?.focus();
+  }
+}
+
+function limparFiltrosMaterias() {
+  document.getElementById('filtro-mat-busca').value = '';
+  document.getElementById('filtro-mat-assunto').value = '';
+  document.getElementById('filtro-mat-cobranca').value = '';
+  document.getElementById('filtro-mat-status').value = '';
+  renderMateriasTabela();
+}
+
 function renderMaterias() {
   const optionsHtml = materias.length
     ? materias.map(m => `<option value="${m.id}">[${m.bloco || '-'}] ${m.assunto} — ${m.topico}</option>`).join('')
@@ -129,10 +145,40 @@ function renderMaterias() {
   const selSessao = document.getElementById('sessao-materia');
   if (selSessao) selSessao.innerHTML = optionsHtml;
 
-  const selCiclo = document.getElementById('ciclo-materia');
-  if (selCiclo) selCiclo.innerHTML = optionsHtml;
+  // Popula dropdown de assuntos no filtro dinâmico
+  const assuntosUnicos = [...new Set(materias.map(m => m.assunto.trim()).filter(Boolean))].sort();
+  const selFiltroAssunto = document.getElementById('filtro-mat-assunto');
+  if (selFiltroAssunto) {
+    const atual = selFiltroAssunto.value;
+    selFiltroAssunto.innerHTML = '<option value="">Todos os assuntos</option>' +
+      assuntosUnicos.map(a => `<option value="${a}" ${a === atual ? 'selected' : ''}>${a}</option>`).join('');
+  }
 
-  document.getElementById('tabela-materias').innerHTML = materias.map(m => `
+  renderMateriasTabela();
+}
+
+function renderMateriasTabela() {
+  const busca = (document.getElementById('filtro-mat-busca')?.value || '').trim().toLowerCase();
+  const fAssunto = document.getElementById('filtro-mat-assunto')?.value || '';
+  const fCobranca = document.getElementById('filtro-mat-cobranca')?.value || '';
+  const fStatus = document.getElementById('filtro-mat-status')?.value || '';
+
+  const filtradas = materias.filter(m => {
+    if (fAssunto && m.assunto !== fAssunto) return false;
+    if (fCobranca && m.cobranca !== fCobranca) return false;
+    if (fStatus === 'concluido' && !m.concluido) return false;
+    if (fStatus === 'pendente' && m.concluido) return false;
+    if (busca) {
+      const alvo = `${m.bloco || ''} ${m.assunto || ''} ${m.topico || ''} ${m.subtopico || ''}`.toLowerCase();
+      if (!alvo.includes(busca)) return false;
+    }
+    return true;
+  });
+
+  const contador = document.getElementById('materias-contador');
+  if (contador) contador.textContent = `(${filtradas.length} de ${materias.length})`;
+
+  document.getElementById('tabela-materias').innerHTML = filtradas.map(m => `
     <tr>
       <td><input type="checkbox" ${m.concluido ? 'checked' : ''} onchange="toggleConcluido('${m.id}', this.checked)" /></td>
       <td>${m.bloco || ''}</td>
@@ -140,9 +186,13 @@ function renderMaterias() {
       <td>${m.topico}</td>
       <td>${m.subtopico || ''}</td>
       <td>${m.cobranca || ''}</td>
-      <td><input type="number" step="0.01" min="0" max="100" value="${m.frequencia ?? 0}" style="width:68px" onchange="atualizarFrequencia('${m.id}', this.value)" />%</td>
       <td>
-        <select onchange="atualizarTipoRevisao('${m.id}', this.value)">
+        <span class="freq-cell">
+          <input type="number" step="0.01" min="0" max="100" value="${m.frequencia ?? 0}" onchange="atualizarFrequencia('${m.id}', this.value)" />%
+        </span>
+      </td>
+      <td>
+        <select class="revisao-select" onchange="atualizarTipoRevisao('${m.id}', this.value)">
           <option ${m.tipo_revisao==='Semanal'?'selected':''}>Semanal</option>
           <option ${m.tipo_revisao==='Mensal'?'selected':''}>Mensal</option>
           <option ${m.tipo_revisao==='Nenhuma'?'selected':''}>Nenhuma</option>
@@ -150,7 +200,7 @@ function renderMaterias() {
       </td>
       <td><button class="btn-danger" onclick="excluirMateria('${m.id}')">×</button></td>
     </tr>
-  `).join('');
+  `).join('') || '<tr><td colspan="9" style="color:var(--muted); text-align:center;">Nenhuma matéria encontrada para este filtro.</td></tr>';
 }
 
 async function adicionarMateria(e) {
@@ -165,6 +215,7 @@ async function adicionarMateria(e) {
     frequencia: Number(document.getElementById('mat-frequencia').value) || 0
   }]);
   e.target.reset();
+  document.getElementById('wrap-form-materia').classList.add('hidden');
   carregarDadosFrente();
 }
 
@@ -222,7 +273,13 @@ function importarExcel(e) {
   reader.readAsBinaryString(file);
 }
 
-// === CICLO DE ESTUDOS SEMANAL ===
+// === CICLO DE ESTUDOS SEMANAL (POR ASSUNTO) ===
+function getAssuntoDoItemCiclo(item, matMap) {
+  if (item.assunto) return item.assunto;
+  const m = matMap[item.materia_id];
+  return m ? m.assunto : 'Assunto removido';
+}
+
 function calcularMinutosCiclo(itens) {
   const metaSemMin = frenteAtiva.meta_semanal_minutos || 840;
   if (!itens.length) return {};
@@ -233,13 +290,12 @@ function calcularMinutosCiclo(itens) {
     return Object.fromEntries(itens.map(i => [i.id, minCada]));
   }
 
-  // Proporcional ao peso (Pareto) da matéria
   const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
   const editalMap = Object.fromEntries(editalPesos.map(e => [e.assunto.toLowerCase(), Number(e.pontos_prova)]));
 
   const pesos = itens.map(i => {
-    const m = matMap[i.materia_id];
-    const ponto = m ? (editalMap[m.assunto.toLowerCase()] || 1) : 1;
+    const assunto = getAssuntoDoItemCiclo(i, matMap);
+    const ponto = editalMap[assunto.toLowerCase()] || 1;
     return { id: i.id, peso: ponto > 0 ? ponto : 1 };
   });
   const somaPesos = pesos.reduce((s, p) => s + p.peso, 0) || 1;
@@ -248,15 +304,16 @@ function calcularMinutosCiclo(itens) {
 
 async function salvarItemCiclo(e) {
   e.preventDefault();
-  const materiaId = document.getElementById('ciclo-materia').value;
-  if (!materiaId) {
-    alert('Selecione uma matéria válida (cadastre primeiro no Banco de Matérias).');
+  const assunto = document.getElementById('ciclo-assunto').value;
+  if (!assunto) {
+    alert('Selecione um assunto válido (cadastre matérias no Banco primeiro).');
     return;
   }
   const payload = {
     frente_id: frenteAtiva.id,
     dia_semana: Number(document.getElementById('ciclo-dia').value),
-    materia_id: materiaId,
+    assunto,
+    materia_id: null,
     tipo: document.getElementById('ciclo-tipo').value,
     questoes_meta: Number(document.getElementById('ciclo-questoes').value) || 0
   };
@@ -273,40 +330,42 @@ async function excluirItemCiclo(id) {
   carregarDadosFrente();
 }
 
-function estudarAgora(materiaId, minutos, tipo) {
-  trocarAba('registrar');
-  document.getElementById('sessao-data').valueAsDate = new Date();
-  if (materiaId) document.getElementById('sessao-materia').value = materiaId;
-  if (minutos) document.getElementById('sessao-minutos').value = minutos;
-  if (tipo) document.getElementById('sessao-tipo').value = tipo;
+function irParaBancoDoAssunto(assunto) {
+  trocarAba('materias');
+  const sel = document.getElementById('filtro-mat-assunto');
+  if (sel) sel.value = assunto;
+  renderMateriasTabela();
 }
 
 function renderCiclo() {
-  // Garante que o select do ciclo sempre puxe as matérias do banco
-  const selCiclo = document.getElementById('ciclo-materia');
-  if (selCiclo) {
-    const valAtual = selCiclo.value;
-    selCiclo.innerHTML = materias.length
-      ? materias.map(m => `<option value="${m.id}" ${m.id === valAtual ? 'selected' : ''}>[${m.bloco || '-'}] ${m.assunto} — ${m.topico}</option>`).join('')
+  // Popula dropdown apenas com Assuntos únicos
+  const assuntosUnicos = [...new Set(materias.map(m => m.assunto.trim()).filter(Boolean))].sort();
+  const selAssunto = document.getElementById('ciclo-assunto');
+  if (selAssunto) {
+    const valAtual = selAssunto.value;
+    selAssunto.innerHTML = assuntosUnicos.length
+      ? '<option value="">Selecione o assunto...</option>' +
+        assuntosUnicos.map(a => `<option value="${a}" ${a === valAtual ? 'selected' : ''}>${a}</option>`).join('')
       : '<option value="">Cadastre matérias no Banco primeiro</option>';
   }
 
   const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
   const minPorItem = calcularMinutosCiclo(cicloItens);
   const inicioSemStr = getInicioSemanaStr();
-  const hojeDiaSem = new Date().getDay() || 7; // 1=Seg ... 7=Dom
+  const hojeDiaSem = new Date().getDay() || 7;
 
-  // Quais matérias já foram estudadas esta semana
-  const materiasFeitasSemana = new Set(
-    sessoes.filter(s => s.data_estudo >= inicioSemStr).map(s => s.materia_id)
+  // Quais assuntos já tiveram pelo menos uma sessão esta semana
+  const assuntosFeitosSemana = new Set(
+    sessoes
+      .filter(s => s.data_estudo >= inicioSemStr)
+      .map(s => matMap[s.materia_id]?.assunto?.toLowerCase())
+      .filter(Boolean)
   );
 
-  // Resumo no topo da aba Ciclo
   const metaSemMin = frenteAtiva.meta_semanal_minutos || 840;
   document.getElementById('ciclo-resumo').textContent =
     `${cicloItens.length} blocos configurados • Meta semanal: ${(metaSemMin / 60).toFixed(1)}h`;
 
-  // Render da grade de Segunda a Domingo
   const grid = document.getElementById('ciclo-grid');
   grid.innerHTML = [1, 2, 3, 4, 5, 6, 7].map(dia => {
     const itensDia = cicloItens.filter(i => i.dia_semana === dia);
@@ -314,27 +373,25 @@ function renderCiclo() {
     const isHoje = dia === hojeDiaSem;
 
     const cardsHtml = itensDia.map(item => {
-      const m = matMap[item.materia_id];
-      const feito = materiasFeitasSemana.has(item.materia_id);
+      const assunto = getAssuntoDoItemCiclo(item, matMap);
+      const feito = assuntosFeitosSemana.has(assunto.toLowerCase());
       const atrasado = !feito && dia < hojeDiaSem;
       const min = minPorItem[item.id] || 0;
       const statusClass = feito ? 'feito' : (atrasado ? 'atrasado' : '');
       const statusTxt = feito ? '✓ Concluído' : (atrasado ? '⚠ Atrasado' : '○ Pendente');
-      const labelMat = m ? `[${m.bloco || '-'}] ${m.assunto}` : 'Matéria removida';
-      const labelTop = m ? m.topico : '';
 
       return `
         <div class="ciclo-item-card ${statusClass}">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
-            <strong style="font-size:0.85rem;">${labelMat}</strong>
+            <strong style="font-size:0.88rem;">${assunto}</strong>
             <button class="btn-danger" style="padding:1px 6px; font-size:0.75rem;" onclick="excluirItemCiclo('${item.id}')">×</button>
           </div>
-          <div style="font-size:0.78rem; color:var(--muted); margin:2px 0;">${labelTop}</div>
+          <div style="font-size:0.76rem; color:var(--muted); margin:2px 0;">${item.tipo}</div>
           <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; margin-top:4px;">
             <span>⏱ ${min}m • 🎯 ${item.questoes_meta || 0}q</span>
             <span>${statusTxt}</span>
           </div>
-          ${!feito ? `<button class="btn btn-ghost" style="width:100%; margin-top:6px; padding:4px; font-size:0.75rem;" onclick="estudarAgora('${item.materia_id}', ${min}, '${item.tipo}')">▶ Estudar agora</button>` : ''}
+          ${!feito ? `<button class="btn btn-ghost" style="width:100%; margin-top:6px; padding:4px; font-size:0.75rem;" onclick="irParaBancoDoAssunto('${assunto.replace(/'/g, "\\'")}')">📚 Ver tópicos</button>` : ''}
         </div>
       `;
     }).join('') || '<p style="font-size:0.8rem; color:var(--muted);">Livre / Sem bloco</p>';
@@ -350,18 +407,17 @@ function renderCiclo() {
     `;
   }).join('');
 
-  // Card "Missão de Hoje" no Dashboard
+  // Missão de Hoje no Dashboard
   document.getElementById('missao-hoje-titulo').textContent = `${DIAS_SEMANA[hojeDiaSem]} (${new Date().toLocaleDateString('pt-BR')})`;
-  const atrasados = cicloItens.filter(i => i.dia_semana < hojeDiaSem && !materiasFeitasSemana.has(i.materia_id));
+  const atrasados = cicloItens.filter(i => i.dia_semana < hojeDiaSem && !assuntosFeitosSemana.has(getAssuntoDoItemCiclo(i, matMap).toLowerCase()));
   const doDia = cicloItens.filter(i => i.dia_semana === hojeDiaSem);
   const metaHojeMin = doDia.reduce((s, i) => s + (minPorItem[i.id] || 0), 0);
   document.getElementById('missao-hoje-meta').textContent = `Meta do dia: ${fmtMin(metaHojeMin)}`;
 
   const renderLinhaMissao = (item, tagAtrasado) => {
-    const m = matMap[item.materia_id];
-    const feito = materiasFeitasSemana.has(item.materia_id);
+    const assunto = getAssuntoDoItemCiclo(item, matMap);
+    const feito = assuntosFeitosSemana.has(assunto.toLowerCase());
     const min = minPorItem[item.id] || 0;
-    const labelMat = m ? `[${m.bloco || '-'}] ${m.assunto} — ${m.topico}` : 'Matéria removida';
     const statusClass = feito ? 'feito' : (tagAtrasado ? 'atrasado' : '');
     const badge = feito
       ? '<span style="color:var(--success); font-weight:700;">✓ CONCLUÍDO</span>'
@@ -371,10 +427,10 @@ function renderCiclo() {
       <div class="ciclo-item-card ${statusClass}" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div>
           <div style="font-size:0.75rem;">${badge}</div>
-          <div style="font-size:0.9rem; font-weight:600;">${labelMat}</div>
+          <div style="font-size:0.9rem; font-weight:600;">${assunto}</div>
           <small style="color:var(--muted);">⏱ ${min} min • 🎯 ${item.questoes_meta || 0} questões • ${item.tipo}</small>
         </div>
-        ${!feito ? `<button class="btn btn-primary" style="padding:6px 12px; font-size:0.82rem;" onclick="estudarAgora('${item.materia_id}', ${min}, '${item.tipo}')">▶ Estudar</button>` : ''}
+        ${!feito ? `<button class="btn btn-primary" style="padding:6px 12px; font-size:0.82rem;" onclick="irParaBancoDoAssunto('${assunto.replace(/'/g, "\\'")}')">📚 Escolher tópico</button>` : ''}
       </div>
     `;
   };
@@ -474,6 +530,16 @@ async function salvarSessao(e) {
   carregarDadosFrente();
 }
 
+async function excluirSessao(id) {
+  if (!confirm('Excluir este registro de sessão?')) return;
+  const { error } = await db.from('sessoes_estudo').delete().eq('id', id);
+  if (error) {
+    alert('Erro ao excluir sessão: ' + error.message);
+    return;
+  }
+  carregarDadosFrente();
+}
+
 function renderSessoes() {
   const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
   document.getElementById('tabela-sessoes').innerHTML = sessoes.slice(0, 30).map(s => {
@@ -486,8 +552,9 @@ function renderSessoes() {
       <td>${fmtMin(s.minutos_aplicados)}</td>
       <td>${s.questoes_corretas}/${s.questoes_resolvidas}</td>
       <td>${pct}</td>
+      <td><button class="btn-danger" title="Excluir sessão" onclick="excluirSessao('${s.id}')">×</button></td>
     </tr>`;
-  }).join('');
+  }).join('') || '<tr><td colspan="7" style="color:var(--muted); text-align:center;">Nenhuma sessão registrada ainda.</td></tr>';
 }
 
 // === DASHBOARD & GRÁFICOS ===
@@ -731,7 +798,7 @@ function exportarBackupCompletoFrente() {
 
   const wsCiclo = XLSX.utils.json_to_sheet(cicloItens.map(c => ({
     Dia: DIAS_SEMANA[c.dia_semana] || c.dia_semana,
-    Matéria_Tópico: matMap[c.materia_id] || c.materia_id,
+    Assunto: c.assunto || (matMap[c.materia_id] || c.materia_id),
     Tipo: c.tipo,
     Meta_Questões: c.questoes_meta || 0
   })));
