@@ -319,3 +319,40 @@ th { color: var(--muted); font-weight: 600; background: var(--surface-2); }
 }
 .modal-box form { display: flex; flex-direction: column; gap: 10px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+/* Filtro dinâmico do Banco de Matérias */
+.filter-bar {
+  display: grid;
+  grid-template-columns: 2fr 1.2fr 1fr 1fr auto;
+  gap: 8px;
+  margin-bottom: 14px;
+  align-items: center;
+}
+@media (max-width: 768px) {
+  .filter-bar { grid-template-columns: 1fr 1fr; }
+}
+
+/* Formulário recolhível */
+.collapsible-form {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+/* Ajuste nas colunas % Prova e Revisão */
+.freq-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.freq-cell input {
+  width: 72px;
+  padding: 5px 6px;
+}
+.revisao-select {
+  min-width: 105px;
+  padding: 5px 6px;
+}
