@@ -8,10 +8,16 @@ let materias = [];
 let sessoes = [];
 let editalPesos = [];
 let cicloItens = [];
+let simulados = [];
+let simuladoItens = [];
+let simuladoAtivoId = null;
 let selecionadosHoje = new Set();
 let filtroMissao = 'hoje';
+
 let chartHoras = null;
 let chartDominio = null;
+let chartSimMaterias = null;
+let chartSimEvolucao = null;
 
 const DIAS_SEMANA = {
   1: 'Segunda', 2: 'Terça', 3: 'Quarta',
@@ -64,6 +70,28 @@ function getDataDoDiaCiclo(diaSemana) {
   return toISODate(inicio);
 }
 
+// === PERSISTÊNCIA DO PLANO DE HOJE (por frente + data de hoje) ===
+function getPlanoHojeKey() {
+  return frenteAtiva ? `plano_hoje_${frenteAtiva.id}_${toISODate(new Date())}` : null;
+}
+
+function salvarPlanoHojeStorage() {
+  const key = getPlanoHojeKey();
+  if (!key) return;
+  localStorage.setItem(key, JSON.stringify([...selecionadosHoje]));
+}
+
+function carregarPlanoHojeStorage() {
+  const key = getPlanoHojeKey();
+  if (!key) { selecionadosHoje = new Set(); return; }
+  try {
+    const arr = JSON.parse(localStorage.getItem(key) || '[]');
+    selecionadosHoje = new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    selecionadosHoje = new Set();
+  }
+}
+
 function setFiltroMissao(filtro) {
   filtroMissao = filtro;
   document.querySelectorAll('.btn-filtro-missao').forEach(btn => {
@@ -78,7 +106,10 @@ function aplicarTema(tema) {
   const btn = document.getElementById('btn-tema');
   if (btn) btn.textContent = TEMAS_LABEL[tema] || '🎨 Azul';
   localStorage.setItem('controle_estudos_tema', tema);
-  if (frenteAtiva) renderDashboard();
+  if (frenteAtiva) {
+    renderDashboard();
+    if (simuladoAtivoId) renderAnaliseSimulado();
+  }
 }
 
 function alternarTema() {
@@ -103,6 +134,8 @@ document.addEventListener('click', (e) => {
 document.addEventListener('DOMContentLoaded', () => {
   aplicarTema(localStorage.getItem('controle_estudos_tema') || 'azul');
   document.getElementById('sessao-data').valueAsDate = new Date();
+  const simData = document.getElementById('sim-data');
+  if (simData) simData.valueAsDate = new Date();
   carregarFrentes();
 });
 
@@ -133,7 +166,8 @@ async function criarFrente(e) {
 
 async function entrarFrente(frente) {
   frenteAtiva = frente;
-  selecionadosHoje.clear();
+  simuladoAtivoId = null;
+  carregarPlanoHojeStorage();
   document.getElementById('frente-ativa-titulo').textContent = frente.nome;
   document.getElementById('lobby-screen').classList.add('hidden');
   document.getElementById('workspace-screen').classList.remove('hidden');
@@ -155,25 +189,47 @@ function trocarAba(tab) {
 
 // === CARREGAR DADOS ===
 async function carregarDadosFrente() {
-  const [resMat, resSes, resEdital, resCiclo] = await Promise.all([
+  const [resMat, resSes, resEdital, resCiclo, resSim] = await Promise.all([
     db.from('materias').select('*').eq('frente_id', frenteAtiva.id).order('bloco').order('assunto'),
     db.from('sessoes_estudo').select('*').eq('frente_id', frenteAtiva.id).order('data_estudo', { ascending: false }),
     db.from('edital_pesos').select('*').eq('frente_id', frenteAtiva.id),
-    db.from('ciclo_estudos').select('*').eq('frente_id', frenteAtiva.id).order('dia_semana').order('created_at')
+    db.from('ciclo_estudos').select('*').eq('frente_id', frenteAtiva.id).order('dia_semana').order('created_at'),
+    db.from('simulados').select('*').eq('frente_id', frenteAtiva.id).order('data_simulado', { ascending: false })
   ]);
   materias = resMat.data || [];
   sessoes = resSes.data || [];
   editalPesos = resEdital.data || [];
   cicloItens = resCiclo.data || [];
+  simulados = resSim.data || [];
+
+  // Carrega itens de simulados pertencentes aos simulados desta frente
+  if (simulados.length) {
+    const ids = simulados.map(s => s.id);
+    const { data: sItens } = await db.from('simulado_itens').select('*').in('simulado_id', ids);
+    simuladoItens = sItens || [];
+    if (!simuladoAtivoId || !ids.includes(simuladoAtivoId)) simuladoAtivoId = simulados[0].id;
+  } else {
+    simuladoItens = [];
+    simuladoAtivoId = null;
+  }
+
+  // Remove IDs que não existem mais no banco
+  const validIds = new Set(materias.map(m => m.id));
+  for (const id of [...selecionadosHoje]) {
+    if (!validIds.has(id)) selecionadosHoje.delete(id);
+  }
+  salvarPlanoHojeStorage();
+
   renderEdital();
   renderMaterias();
   renderSessoes();
   renderCiclo();
+  renderSimulados();
   renderDashboard();
   renderRevisoes();
 }
 
-// === BANCO DE MATÉRIAS, FILTRO DINÂMICO & PLANO DO DIA (AUTOMÁTICO DO CICLO) ===
+// === BANCO DE MATÉRIAS, FILTRO DINÂMICO & PLANO DO DIA ===
 function toggleFormMateria() {
   const wrap = document.getElementById('wrap-form-materia');
   wrap.classList.toggle('hidden');
@@ -191,12 +247,14 @@ function limparFiltrosMaterias() {
 function toggleSelecionadoHoje(id, checked) {
   if (checked) selecionadosHoje.add(id);
   else selecionadosHoje.delete(id);
+  salvarPlanoHojeStorage();
   renderPlanoDia();
   renderCiclo();
 }
 
 function limparPlanoDia() {
   selecionadosHoje.clear();
+  salvarPlanoHojeStorage();
   renderMateriasTabela();
   renderPlanoDia();
   renderCiclo();
@@ -236,10 +294,7 @@ function calcularDistribuicaoPlanoDia() {
 
   if (regra === 'igual') {
     const minCada = Math.round(tempoTotal / escolhidas.length);
-    return {
-      tempoTotal,
-      itens: escolhidas.map(m => ({ ...m, minPlano: minCada }))
-    };
+    return { tempoTotal, itens: escolhidas.map(m => ({ ...m, minPlano: minCada })) };
   }
 
   const somaPesos = escolhidas.reduce((s, m) => s + pesoDaMateria(m), 0) || 1;
@@ -255,10 +310,7 @@ function calcularDistribuicaoPlanoDia() {
 function renderPlanoDia() {
   const box = document.getElementById('plano-dia-box');
   if (!box) return;
-  if (!selecionadosHoje.size) {
-    box.classList.add('hidden');
-    return;
-  }
+  if (!selecionadosHoje.size) { box.classList.add('hidden'); return; }
   box.classList.remove('hidden');
 
   const { tempoTotal, itens } = calcularDistribuicaoPlanoDia();
@@ -378,14 +430,9 @@ function baixarModeloExcel() {
 
 function exportarTodasMaterias() {
   const rows = materias.map(m => ({
-    Bloco: m.bloco || '',
-    Assunto: m.assunto,
-    Tópico: m.topico,
-    Subtópico: m.subtopico || '',
-    Cobrança: m.cobranca || '',
-    'Frequência (%)': m.frequencia ?? 0,
-    Concluído: m.concluido ? 'Sim' : 'Não',
-    Revisão: m.tipo_revisao || 'Semanal'
+    Bloco: m.bloco || '', Assunto: m.assunto, Tópico: m.topico, Subtópico: m.subtopico || '',
+    Cobrança: m.cobranca || '', 'Frequência (%)': m.frequencia ?? 0,
+    Concluído: m.concluido ? 'Sim' : 'Não', Revisão: m.tipo_revisao || 'Semanal'
   }));
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
@@ -400,7 +447,6 @@ function calcularCobrancaAuto(frequencia) {
   return 'Baixa';
 }
 
-// IMPORTAÇÃO INTELIGENTE (SEM DUPLICADOS)
 function importarExcel(e) {
   const file = e.target.files[0];
   if (!file) return;
@@ -408,12 +454,8 @@ function importarExcel(e) {
   reader.onload = async (evt) => {
     const wb = XLSX.read(evt.target.result, { type: 'binary' });
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
-
     const existentesMap = new Map(
-      materias.map(m => [
-        `${normKey(m.bloco)}|${normKey(m.assunto)}|${normKey(m.topico)}|${normKey(m.subtopico)}`,
-        m
-      ])
+      materias.map(m => [`${normKey(m.bloco)}|${normKey(m.assunto)}|${normKey(m.topico)}|${normKey(m.subtopico)}`, m])
     );
 
     const paraInserir = [];
@@ -440,11 +482,8 @@ function importarExcel(e) {
       } else {
         const freqMudou = Math.abs((Number(existente.frequencia) || 0) - freq) > 0.001;
         const cobMudou = normKey(existente.cobranca) !== normKey(cobranca);
-        if (freqMudou || cobMudou) {
-          paraAtualizar.push({ id: existente.id, frequencia: freq, cobranca });
-        } else {
-          ignorados++;
-        }
+        if (freqMudou || cobMudou) paraAtualizar.push({ id: existente.id, frequencia: freq, cobranca });
+        else ignorados++;
       }
     }
 
@@ -455,13 +494,8 @@ function importarExcel(e) {
     }
 
     const ok = confirm(
-      `Validação concluída:\n` +
-      `• ${paraInserir.length} novo(s) para inserir\n` +
-      `• ${paraAtualizar.length} existente(s) para atualizar (% ou cobrança)\n` +
-      `• ${ignorados} idêntico(s) ignorado(s)\n\n` +
-      `Deseja aplicar essas alterações?`
+      `Validação concluída:\n• ${paraInserir.length} novo(s) para inserir\n• ${paraAtualizar.length} existente(s) para atualizar (% ou cobrança)\n• ${ignorados} idêntico(s) ignorado(s)\n\nDeseja aplicar essas alterações?`
     );
-
     if (ok) {
       if (paraInserir.length) await db.from('materias').insert(paraInserir);
       for (const u of paraAtualizar) {
@@ -474,7 +508,7 @@ function importarExcel(e) {
   reader.readAsBinaryString(file);
 }
 
-// === CICLO SEMANAL (COM DATAS, ASSUNTO LIVRE E PROGRESSO PARCIAL) ===
+// === CICLO SEMANAL ===
 function getAssuntoDoItemCiclo(item, matMap) {
   if (item.assunto) return item.assunto;
   const m = matMap[item.materia_id];
@@ -508,31 +542,21 @@ async function salvarItemCiclo(e) {
   const assuntoLivre = document.getElementById('ciclo-assunto-livre').value.trim();
   const assuntoSel = document.getElementById('ciclo-assunto').value.trim();
   const assunto = assuntoLivre || assuntoSel;
-  if (!assunto) {
-    alert('Selecione um assunto ou digite um assunto livre (ex: Redação, Revisão).');
-    return;
-  }
-  const payload = {
+  if (!assunto) { alert('Selecione um assunto ou digite um assunto livre (ex: Redação, Revisão).'); return; }
+  const { error } = await db.from('ciclo_estudos').insert([{
     frente_id: frenteAtiva.id,
     dia_semana: Number(document.getElementById('ciclo-dia').value),
     assunto,
     materia_id: null,
     tipo: document.getElementById('ciclo-tipo').value,
     questoes_meta: Number(document.getElementById('ciclo-questoes').value) || 0
-  };
-  const { error } = await db.from('ciclo_estudos').insert([payload]);
-  if (error) {
-    alert('Erro ao salvar no ciclo: ' + error.message);
-    return;
-  }
+  }]);
+  if (error) { alert('Erro ao salvar no ciclo: ' + error.message); return; }
   document.getElementById('ciclo-assunto-livre').value = '';
   carregarDadosFrente();
 }
 
-async function excluirItemCiclo(id) {
-  await db.from('ciclo_estudos').delete().eq('id', id);
-  carregarDadosFrente();
-}
+async function excluirItemCiclo(id) { await db.from('ciclo_estudos').delete().eq('id', id); carregarDadosFrente(); }
 
 function irParaBancoDoAssunto(assunto) {
   trocarAba('materias');
@@ -696,7 +720,6 @@ function renderCiclo() {
     }
   }
 
-  // Espelha o Plano do Dia (tópicos marcados em Hoje) no Dashboard
   const plano = calcularDistribuicaoPlanoDia();
   if (plano.itens.length && (filtroMissao === 'hoje' || filtroMissao === 'todos')) {
     htmlMissao += `
@@ -721,6 +744,226 @@ function renderCiclo() {
   }
 
   document.getElementById('missao-hoje-lista').innerHTML = htmlMissao;
+}
+
+// === SIMULADOS ===
+function toggleFormSimulado() {
+  const wrap = document.getElementById('wrap-form-simulado');
+  wrap.classList.toggle('hidden');
+  if (!wrap.classList.contains('hidden')) {
+    document.getElementById('sim-data').valueAsDate = new Date();
+    montarLinhasFormSimulado();
+  }
+}
+
+function montarLinhasFormSimulado() {
+  const base = editalPesos.length
+    ? editalPesos.map(e => ({ assunto: e.assunto, qtd: e.questoes_prova || 10, val: e.valor_questao || 1 }))
+    : [...new Set(materias.map(m => m.assunto.trim()).filter(Boolean))].sort().map(a => ({ assunto: a, qtd: 10, val: 1 }));
+
+  document.getElementById('sim-form-itens').innerHTML = base.map((b, idx) => `
+    <tr class="sim-form-row" data-assunto="${b.assunto.replace(/"/g, '&quot;')}">
+      <td><strong>${b.assunto}</strong></td>
+      <td><input type="number" min="0" value="${b.qtd}" class="sim-qtd" oninput="atualizarPreviewSimulado()" /></td>
+      <td><input type="number" step="0.1" min="0" value="${b.val}" class="sim-val" oninput="atualizarPreviewSimulado()" /></td>
+      <td><input type="number" min="0" value="0" class="sim-acertos" oninput="atualizarPreviewSimulado()" /></td>
+      <td class="sim-pts" id="sim-pts-${idx}">0.0</td>
+      <td class="sim-pct" id="sim-pct-${idx}">0%</td>
+    </tr>
+  `).join('') || '<tr><td colspan="6" style="color:var(--muted); text-align:center;">Cadastre matérias na aba Estrutura da Prova ou Banco de Matérias primeiro.</td></tr>';
+  atualizarPreviewSimulado();
+}
+
+function atualizarPreviewSimulado() {
+  const rows = document.querySelectorAll('.sim-form-row');
+  let totPts = 0, totMax = 0;
+  rows.forEach((tr, idx) => {
+    const qtd = Number(tr.querySelector('.sim-qtd').value) || 0;
+    const val = Number(tr.querySelector('.sim-val').value) || 0;
+    const acertos = Math.min(qtd, Number(tr.querySelector('.sim-acertos').value) || 0);
+    const pts = acertos * val;
+    const max = qtd * val;
+    const pct = qtd > 0 ? (acertos / qtd) * 100 : 0;
+    totPts += pts;
+    totMax += max;
+
+    const elPts = document.getElementById(`sim-pts-${idx}`);
+    const elPct = document.getElementById(`sim-pct-${idx}`);
+    if (elPts) elPts.textContent = pts.toFixed(1);
+    if (elPct) {
+      elPct.textContent = `${pct.toFixed(0)}%`;
+      elPct.className = 'sim-pct ' + (pct < 50 ? 'pct-critico' : (pct < 70 ? 'pct-alerta' : 'pct-bom'));
+    }
+  });
+  const pctGeral = totMax > 0 ? (totPts / totMax) * 100 : 0;
+  document.getElementById('sim-form-total').textContent =
+    `Total: ${totPts.toFixed(1)} / ${totMax.toFixed(1)} pts (${pctGeral.toFixed(1)}%)`;
+}
+
+async function salvarSimulado(e) {
+  e.preventDefault();
+  const rows = [...document.querySelectorAll('.sim-form-row')];
+  if (!rows.length) return;
+
+  const itens = rows.map(tr => {
+    const qtd = Number(tr.querySelector('.sim-qtd').value) || 0;
+    const val = Number(tr.querySelector('.sim-val').value) || 0;
+    const acertos = Math.min(qtd, Number(tr.querySelector('.sim-acertos').value) || 0);
+    return { assunto: tr.dataset.assunto, questoes_total: qtd, valor_questao: val, acertos };
+  }).filter(i => i.questoes_total > 0);
+
+  const pontuacao_objetiva = +itens.reduce((s, i) => s + i.acertos * i.valor_questao, 0).toFixed(2);
+  const pontuacao_maxima = +itens.reduce((s, i) => s + i.questoes_total * i.valor_questao, 0).toFixed(2);
+  const tem_redacao = document.getElementById('sim-tem-redacao').checked;
+
+  const { data: simCriado, error } = await db.from('simulados').insert([{
+    frente_id: frenteAtiva.id,
+    nome: document.getElementById('sim-nome').value.trim(),
+    data_simulado: document.getElementById('sim-data').value,
+    minutos_total: Number(document.getElementById('sim-minutos').value) || 0,
+    tem_redacao,
+    nota_redacao: tem_redacao ? (Number(document.getElementById('sim-nota-redacao').value) || 0) : 0,
+    nota_redacao_max: tem_redacao ? (Number(document.getElementById('sim-nota-redacao-max').value) || 100) : 100,
+    pontuacao_objetiva,
+    pontuacao_maxima
+  }]).select().single();
+
+  if (error) { alert('Erro ao salvar simulado: ' + error.message); return; }
+
+  const payloadItens = itens.map(i => ({ ...i, simulado_id: simCriado.id }));
+  const { error: errItens } = await db.from('simulado_itens').insert(payloadItens);
+  if (errItens) { alert('Erro ao salvar matérias do simulado: ' + errItens.message); return; }
+
+  simuladoAtivoId = simCriado.id;
+  e.target.reset();
+  document.getElementById('sim-redacao-fields').classList.add('hidden');
+  document.getElementById('wrap-form-simulado').classList.add('hidden');
+  await carregarDadosFrente();
+}
+
+async function excluirSimulado(id, e) {
+  if (e) e.stopPropagation();
+  if (!confirm('Excluir este simulado permanentemente?')) return;
+  const { error } = await db.from('simulados').delete().eq('id', id);
+  if (error) { alert('Erro ao excluir simulado: ' + error.message); return; }
+  if (simuladoAtivoId === id) simuladoAtivoId = null;
+  await carregarDadosFrente();
+}
+
+function selecionarSimulado(id) {
+  simuladoAtivoId = id;
+  renderSimulados();
+}
+
+function renderSimulados() {
+  const tbody = document.getElementById('tabela-simulados-historico');
+  if (!tbody) return;
+
+  tbody.innerHTML = simulados.map(s => {
+    const pct = s.pontuacao_maxima > 0 ? (Number(s.pontuacao_objetiva) / Number(s.pontuacao_maxima)) * 100 : 0;
+    const pctClass = pct < 50 ? 'pct-critico' : (pct < 70 ? 'pct-alerta' : 'pct-bom');
+    const redTxt = s.tem_redacao ? `${Number(s.nota_redacao).toFixed(1)}/${Number(s.nota_redacao_max).toFixed(0)}` : '-';
+    const ativoClass = s.id === simuladoAtivoId ? 'sim-linha-ativa' : '';
+    return `
+      <tr class="${ativoClass}" style="cursor:pointer;" onclick="selecionarSimulado('${s.id}')">
+        <td>${fmtDataBR(s.data_simulado)}</td>
+        <td><strong>${s.nome}</strong></td>
+        <td>${Number(s.pontuacao_objetiva).toFixed(1)} / ${Number(s.pontuacao_maxima).toFixed(1)}</td>
+        <td class="${pctClass}">${pct.toFixed(1)}%</td>
+        <td>${redTxt}</td>
+        <td>${s.minutos_total ? fmtMin(s.minutos_total) : '-'}</td>
+        <td><button class="btn-danger" title="Excluir simulado" onclick="excluirSimulado('${s.id}', event)">×</button></td>
+      </tr>
+    `;
+  }).join('') || '<tr><td colspan="7" style="color:var(--muted); text-align:center;">Nenhum simulado lançado ainda. Clique em <strong>+ Novo Simulado</strong>.</td></tr>';
+
+  const analiseBox = document.getElementById('simulado-analise-box');
+  if (!simuladoAtivoId || !simulados.length) {
+    analiseBox.classList.add('hidden');
+    return;
+  }
+  analiseBox.classList.remove('hidden');
+  renderAnaliseSimulado();
+}
+
+function renderAnaliseSimulado() {
+  const sim = simulados.find(s => s.id === simuladoAtivoId);
+  if (!sim) return;
+  const itens = simuladoItens.filter(i => i.simulado_id === sim.id);
+
+  document.getElementById('sim-analise-titulo').textContent =
+    `Desempenho: ${sim.nome} (${fmtDataBR(sim.data_simulado)})`;
+
+  const labels = itens.map(i => i.assunto);
+  const pcts = itens.map(i => i.questoes_total > 0 ? +((i.acertos / i.questoes_total) * 100).toFixed(1) : 0);
+  const cores = pcts.map(p => p < 50 ? '#ef4444' : (p < 70 ? '#f59e0b' : '#10b981'));
+
+  const cs = getComputedStyle(document.body);
+  const textColor = cs.getPropertyValue('--muted').trim() || '#94a3b8';
+  const gridColor = cs.getPropertyValue('--border').trim() || '#263348';
+  const primaryColor = cs.getPropertyValue('--primary').trim() || '#3b82f6';
+
+  if (chartSimMaterias) chartSimMaterias.destroy();
+  chartSimMaterias = new Chart(document.getElementById('chart-simulado-materias'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{ label: '% de Acerto', data: pcts, backgroundColor: cores, borderRadius: 6 }]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: textColor }, grid: { color: gridColor } },
+        y: { beginAtZero: true, max: 100, ticks: { color: textColor }, grid: { color: gridColor } }
+      }
+    }
+  });
+
+  // Pontos de atenção (< 70%)
+  const ruins = itens.map(i => {
+    const pct = i.questoes_total > 0 ? (i.acertos / i.questoes_total) * 100 : 0;
+    const perdidos = (i.questoes_total - i.acertos) * Number(i.valor_questao);
+    return { ...i, pct, perdidos };
+  }).filter(i => i.pct < 70).sort((a, b) => a.pct - b.pct);
+
+  document.getElementById('sim-pontos-atencao').innerHTML = ruins.length
+    ? ruins.map(r => `
+        <div class="atencao-item ${r.pct >= 50 ? 'amarelo' : ''}">
+          <div>
+            <strong>${r.assunto}</strong>
+            <div style="font-size:0.78rem; color:var(--muted);">${r.acertos}/${r.questoes_total} acertos • ${r.perdidos.toFixed(1)} pts perdidos</div>
+          </div>
+          <span class="${r.pct < 50 ? 'pct-critico' : 'pct-alerta'}">${r.pct.toFixed(1)}%</span>
+        </div>
+      `).join('')
+    : '<p style="color:var(--success); margin:0;">🎉 Excelente! Nenhuma matéria abaixo de 70% neste simulado.</p>';
+
+  // Evolução cronológica
+  const cron = [...simulados].sort((a, b) => a.data_simulado.localeCompare(b.data_simulado));
+  if (chartSimEvolucao) chartSimEvolucao.destroy();
+  chartSimEvolucao = new Chart(document.getElementById('chart-simulado-evolucao'), {
+    type: 'line',
+    data: {
+      labels: cron.map(s => `${fmtDataBR(s.data_simulado)} (${s.nome})`),
+      datasets: [{
+        label: 'Nota Objetiva (%)',
+        data: cron.map(s => s.pontuacao_maxima > 0 ? +((Number(s.pontuacao_objetiva) / Number(s.pontuacao_maxima)) * 100).toFixed(1) : 0),
+        borderColor: primaryColor,
+        backgroundColor: primaryColor,
+        tension: 0.25,
+        fill: false
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { labels: { color: textColor } } },
+      scales: {
+        x: { ticks: { color: textColor }, grid: { color: gridColor } },
+        y: { beginAtZero: true, max: 100, ticks: { color: textColor }, grid: { color: gridColor } }
+      }
+    }
+  });
 }
 
 // === ESTRUTURA DA PROVA (PARETO 80/20) ===
@@ -831,6 +1074,15 @@ function renderDashboard() {
   const totalQ = sessoes.reduce((a, s) => a + s.questoes_resolvidas, 0);
   const totalC = sessoes.reduce((a, s) => a + s.questoes_corretas, 0);
   const pctAcerto = totalQ ? Math.round((totalC / totalQ) * 100) : 0;
+
+  // Média dos Simulados
+  const simsValidos = simulados.filter(s => Number(s.pontuacao_maxima) > 0);
+  const mediaSim = simsValidos.length
+    ? simsValidos.reduce((acc, s) => acc + (Number(s.pontuacao_objetiva) / Number(s.pontuacao_maxima)) * 100, 0) / simsValidos.length
+    : null;
+  document.getElementById('kpi-simulado').textContent = mediaSim !== null ? `${mediaSim.toFixed(1)}%` : '-';
+  document.getElementById('kpi-simulado-sub').textContent =
+    simsValidos.length === 1 ? '1 simulado' : `${simsValidos.length} simulados`;
 
   const hojeStr = toISODate(new Date());
   const minHoje = sessoes.filter(s => s.data_estudo === hojeStr).reduce((a, s) => a + s.minutos_aplicados, 0);
@@ -1029,6 +1281,12 @@ function exportarBackupCompletoFrente() {
     Tipo: c.tipo, Meta_Questões: c.questoes_meta || 0
   }))), 'Ciclo_Semanal');
 
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(simulados.map(s => ({
+    Data: s.data_simulado, Nome: s.nome, Pontuação_Objetiva: s.pontuacao_objetiva,
+    Pontuação_Máxima: s.pontuacao_maxima, Teve_Redação: s.tem_redacao ? 'Sim' : 'Não',
+    Nota_Redação: s.nota_redacao, Tempo_Min: s.minutos_total
+  }))), 'Simulados');
+
   const nomeArquivo = `BACKUP_${frenteAtiva.nome.replace(/[^a-zA-Z0-9_-]/g, '_')}_${toISODate(new Date())}.xlsx`;
   XLSX.writeFile(wb, nomeArquivo);
 }
@@ -1043,6 +1301,7 @@ async function exportarEExcluirFrente() {
     alert('Exclusão cancelada.');
     return;
   }
+  await db.from('simulados').delete().eq('frente_id', frenteAtiva.id);
   await db.from('ciclo_estudos').delete().eq('frente_id', frenteAtiva.id);
   await db.from('sessoes_estudo').delete().eq('frente_id', frenteAtiva.id);
   await db.from('edital_pesos').delete().eq('frente_id', frenteAtiva.id);
