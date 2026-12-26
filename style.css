@@ -14,15 +14,23 @@
 }
 
 body[data-theme="roxo"] {
+  --bg: #130b24;
+  --surface: #1b1233;
+  --surface-2: #261a45;
+  --border: #3a2a63;
   --primary: #8b5cf6;
   --primary-hover: #7c3aed;
-  --primary-soft: rgba(139, 92, 246, 0.18);
+  --primary-soft: rgba(139, 92, 246, 0.2);
 }
 
 body[data-theme="esmeralda"] {
+  --bg: #071713;
+  --surface: #0d241e;
+  --surface-2: #14362d;
+  --border: #1e4d40;
   --primary: #10b981;
   --primary-hover: #059669;
-  --primary-soft: rgba(16, 185, 129, 0.18);
+  --primary-soft: rgba(16, 185, 129, 0.2);
 }
 
 body[data-theme="claro"] {
@@ -304,7 +312,7 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; col
   margin-bottom: 14px;
 }
 
-/* CARD DE PLANEJAMENTO DO DIA (PARETO) */
+/* CARD DE PLANEJAMENTO DO DIA */
 .plano-dia-box {
   background: var(--primary-soft);
   border: 1px solid var(--primary);
