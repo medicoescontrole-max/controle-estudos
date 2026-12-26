@@ -16,6 +16,14 @@ const DIAS_SEMANA = {
   4: 'Quinta', 5: 'Sexta', 6: 'Sábado', 7: 'Domingo'
 };
 
+const TEMAS = ['azul', 'roxo', 'esmeralda', 'claro'];
+const TEMAS_LABEL = {
+  azul: '🎨 Azul',
+  roxo: '🎨 Roxo',
+  esmeralda: '🎨 Esmeralda',
+  claro: '🎨 Claro'
+};
+
 const fmtMin = (m) => `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`;
 
 function getInicioSemanaStr() {
@@ -26,8 +34,24 @@ function getInicioSemanaStr() {
   return inicioSem.toISOString().slice(0, 10);
 }
 
+// === TEMA / CORES ===
+function aplicarTema(tema) {
+  document.body.dataset.theme = tema;
+  const btn = document.getElementById('btn-tema');
+  if (btn) btn.textContent = TEMAS_LABEL[tema] || '🎨 Azul';
+  localStorage.setItem('controle_estudos_tema', tema);
+  if (frenteAtiva) renderDashboard(); // Atualiza cores dos gráficos ao trocar o tema
+}
+
+function alternarTema() {
+  const atual = localStorage.getItem('controle_estudos_tema') || 'azul';
+  const prox = TEMAS[(TEMAS.indexOf(atual) + 1) % TEMAS.length];
+  aplicarTema(prox);
+}
+
 // === INICIALIZAÇÃO ===
 document.addEventListener('DOMContentLoaded', () => {
+  aplicarTema(localStorage.getItem('controle_estudos_tema') || 'azul');
   document.getElementById('sessao-data').valueAsDate = new Date();
   carregarFrentes();
 });
@@ -41,7 +65,7 @@ async function carregarFrentes() {
       <h3>${f.nome}</h3>
       <small>Meta semanal: ${(f.meta_semanal_minutos / 60).toFixed(1)}h</small>
     </div>
-  `).join('') || '<p style="text-align:center;color:#64748b">Nenhuma frente criada ainda.</p>';
+  `).join('') || '<p style="text-align:center;color:var(--muted)">Nenhuma frente criada ainda.</p>';
 }
 
 function abrirModalFrente() { document.getElementById('modal-frente').classList.remove('hidden'); }
@@ -98,8 +122,13 @@ async function carregarDadosFrente() {
 
 // === MATÉRIAS & EXCEL ===
 function renderMaterias() {
-  const optionsHtml = materias.map(m => `<option value="${m.id}">[${m.bloco || '-'}] ${m.assunto} — ${m.topico}</option>`).join('');
-  document.getElementById('sessao-materia').innerHTML = optionsHtml;
+  const optionsHtml = materias.length
+    ? materias.map(m => `<option value="${m.id}">[${m.bloco || '-'}] ${m.assunto} — ${m.topico}</option>`).join('')
+    : '<option value="">Cadastre matérias no Banco primeiro</option>';
+
+  const selSessao = document.getElementById('sessao-materia');
+  if (selSessao) selSessao.innerHTML = optionsHtml;
+
   const selCiclo = document.getElementById('ciclo-materia');
   if (selCiclo) selCiclo.innerHTML = optionsHtml;
 
@@ -219,10 +248,15 @@ function calcularMinutosCiclo(itens) {
 
 async function salvarItemCiclo(e) {
   e.preventDefault();
+  const materiaId = document.getElementById('ciclo-materia').value;
+  if (!materiaId) {
+    alert('Selecione uma matéria válida (cadastre primeiro no Banco de Matérias).');
+    return;
+  }
   const payload = {
     frente_id: frenteAtiva.id,
     dia_semana: Number(document.getElementById('ciclo-dia').value),
-    materia_id: document.getElementById('ciclo-materia').value,
+    materia_id: materiaId,
     tipo: document.getElementById('ciclo-tipo').value,
     questoes_meta: Number(document.getElementById('ciclo-questoes').value) || 0
   };
@@ -248,6 +282,15 @@ function estudarAgora(materiaId, minutos, tipo) {
 }
 
 function renderCiclo() {
+  // Garante que o select do ciclo sempre puxe as matérias do banco
+  const selCiclo = document.getElementById('ciclo-materia');
+  if (selCiclo) {
+    const valAtual = selCiclo.value;
+    selCiclo.innerHTML = materias.length
+      ? materias.map(m => `<option value="${m.id}" ${m.id === valAtual ? 'selected' : ''}>[${m.bloco || '-'}] ${m.assunto} — ${m.topico}</option>`).join('')
+      : '<option value="">Cadastre matérias no Banco primeiro</option>';
+  }
+
   const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
   const minPorItem = calcularMinutosCiclo(cicloItens);
   const inicioSemStr = getInicioSemanaStr();
@@ -275,32 +318,32 @@ function renderCiclo() {
       const feito = materiasFeitasSemana.has(item.materia_id);
       const atrasado = !feito && dia < hojeDiaSem;
       const min = minPorItem[item.id] || 0;
-      const borda = feito ? '#16a34a' : (atrasado ? '#f59e0b' : '#cbd5e1');
+      const statusClass = feito ? 'feito' : (atrasado ? 'atrasado' : '');
       const statusTxt = feito ? '✓ Concluído' : (atrasado ? '⚠ Atrasado' : '○ Pendente');
       const labelMat = m ? `[${m.bloco || '-'}] ${m.assunto}` : 'Matéria removida';
       const labelTop = m ? m.topico : '';
 
       return `
-        <div style="border:1px solid ${borda}; border-left:4px solid ${borda}; border-radius:6px; padding:8px; margin-bottom:8px; background:#fff;">
+        <div class="ciclo-item-card ${statusClass}">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
             <strong style="font-size:0.85rem;">${labelMat}</strong>
             <button class="btn-danger" style="padding:1px 6px; font-size:0.75rem;" onclick="excluirItemCiclo('${item.id}')">×</button>
           </div>
-          <div style="font-size:0.78rem; color:#475569; margin:2px 0;">${labelTop}</div>
-          <div style="font-size:0.75rem; color:#64748b; display:flex; justify-content:space-between; margin-top:4px;">
+          <div style="font-size:0.78rem; color:var(--muted); margin:2px 0;">${labelTop}</div>
+          <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; margin-top:4px;">
             <span>⏱ ${min}m • 🎯 ${item.questoes_meta || 0}q</span>
             <span>${statusTxt}</span>
           </div>
           ${!feito ? `<button class="btn btn-ghost" style="width:100%; margin-top:6px; padding:4px; font-size:0.75rem;" onclick="estudarAgora('${item.materia_id}', ${min}, '${item.tipo}')">▶ Estudar agora</button>` : ''}
         </div>
       `;
-    }).join('') || '<p style="font-size:0.8rem; color:#94a3b8;">Livre / Sem bloco</p>';
+    }).join('') || '<p style="font-size:0.8rem; color:var(--muted);">Livre / Sem bloco</p>';
 
     return `
-      <div style="background:${isHoje ? '#eff6ff' : '#f8fafc'}; border:1px solid ${isHoje ? '#2563eb' : '#e2e8f0'}; border-radius:8px; padding:10px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #e2e8f0; padding-bottom:4px;">
+      <div class="ciclo-dia-col ${isHoje ? 'is-hoje' : ''}">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid var(--border); padding-bottom:4px;">
           <strong style="font-size:0.9rem;">${DIAS_SEMANA[dia]} ${isHoje ? '(Hoje)' : ''}</strong>
-          <small style="color:#475569;">${fmtMin(totalDiaMin)}</small>
+          <small style="color:var(--muted);">${fmtMin(totalDiaMin)}</small>
         </div>
         ${cardsHtml}
       </div>
@@ -319,17 +362,17 @@ function renderCiclo() {
     const feito = materiasFeitasSemana.has(item.materia_id);
     const min = minPorItem[item.id] || 0;
     const labelMat = m ? `[${m.bloco || '-'}] ${m.assunto} — ${m.topico}` : 'Matéria removida';
-    const corBorda = feito ? '#16a34a' : (tagAtrasado ? '#f59e0b' : '#2563eb');
+    const statusClass = feito ? 'feito' : (tagAtrasado ? 'atrasado' : '');
     const badge = feito
-      ? '<span style="color:#16a34a; font-weight:700;">✓ CONCLUÍDO</span>'
-      : (tagAtrasado ? `<span style="color:#d97706; font-weight:700;">⚠ ATRASADO (${DIAS_SEMANA[item.dia_semana].slice(0,3)})</span>` : '<span style="color:#2563eb; font-weight:700;">○ PENDENTE</span>');
+      ? '<span style="color:var(--success); font-weight:700;">✓ CONCLUÍDO</span>'
+      : (tagAtrasado ? `<span style="color:var(--warning); font-weight:700;">⚠ ATRASADO (${DIAS_SEMANA[item.dia_semana].slice(0,3)})</span>` : '<span style="color:var(--primary); font-weight:700;">○ PENDENTE</span>');
 
     return `
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 10px; border:1px solid #e2e8f0; border-left:4px solid ${corBorda}; border-radius:6px; margin-bottom:6px; background:#fff;">
+      <div class="ciclo-item-card ${statusClass}" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div>
           <div style="font-size:0.75rem;">${badge}</div>
           <div style="font-size:0.9rem; font-weight:600;">${labelMat}</div>
-          <small style="color:#64748b;">⏱ ${min} min • 🎯 ${item.questoes_meta || 0} questões • ${item.tipo}</small>
+          <small style="color:var(--muted);">⏱ ${min} min • 🎯 ${item.questoes_meta || 0} questões • ${item.tipo}</small>
         </div>
         ${!feito ? `<button class="btn btn-primary" style="padding:6px 12px; font-size:0.82rem;" onclick="estudarAgora('${item.materia_id}', ${min}, '${item.tipo}')">▶ Estudar</button>` : ''}
       </div>
@@ -338,15 +381,15 @@ function renderCiclo() {
 
   let htmlMissao = '';
   if (atrasados.length) {
-    htmlMissao += `<div style="margin-bottom:8px;"><small style="font-weight:700; color:#b45309;">PENDENTES DE DIAS ANTERIORES</small></div>` +
+    htmlMissao += `<div style="margin-bottom:8px;"><small style="font-weight:700; color:var(--warning);">PENDENTES DE DIAS ANTERIORES</small></div>` +
       atrasados.map(i => renderLinhaMissao(i, true)).join('');
   }
   if (doDia.length) {
-    htmlMissao += `<div style="margin:8px 0 6px;"><small style="font-weight:700; color:#334155;">DO DIA (${DIAS_SEMANA[hojeDiaSem].toUpperCase()})</small></div>` +
+    htmlMissao += `<div style="margin:8px 0 6px;"><small style="font-weight:700; color:var(--muted);">DO DIA (${DIAS_SEMANA[hojeDiaSem].toUpperCase()})</small></div>` +
       doDia.map(i => renderLinhaMissao(i, false)).join('');
   }
   if (!atrasados.length && !doDia.length) {
-    htmlMissao = '<p style="margin:0; color:#64748b; font-size:0.9rem;">Nenhuma matéria agendada para hoje e nenhum atraso. Monte seu ciclo na aba <strong>Ciclo Semanal</strong>!</p>';
+    htmlMissao = '<p style="margin:0; color:var(--muted); font-size:0.9rem;">Nenhuma matéria agendada para hoje e nenhum atraso. Monte seu ciclo na aba <strong>Ciclo Semanal</strong>!</p>';
   }
   document.getElementById('missao-hoje-lista').innerHTML = htmlMissao;
 }
@@ -409,7 +452,7 @@ function renderEdital() {
       <td>${fmtMin(metaMatMin)}</td>
       <td><button class="btn-danger" onclick="excluirEditalPeso('${item.id}')">×</button></td>
     </tr>`;
-  }).join('') || '<tr><td colspan="9" style="color:#64748b">Nenhuma matéria cadastrada na estrutura da prova.</td></tr>';
+  }).join('') || '<tr><td colspan="9" style="color:var(--muted)">Nenhuma matéria cadastrada na estrutura da prova.</td></tr>';
 }
 
 // === SESSÕES ===
@@ -506,17 +549,32 @@ function renderDashboard() {
   const metaSemHoras = metaSem / 60;
   const metaHorasData = labels.map((l, i) => +((cobrancaPct[i] / 100) * metaSemHoras).toFixed(2));
 
+  const cs = getComputedStyle(document.body);
+  const textColor = cs.getPropertyValue('--muted').trim() || '#94a3b8';
+  const gridColor = cs.getPropertyValue('--border').trim() || '#263348';
+  const primaryColor = cs.getPropertyValue('--primary').trim() || '#3b82f6';
+  const successColor = cs.getPropertyValue('--success').trim() || '#10b981';
+
+  const chartOpts = {
+    responsive: true,
+    plugins: { legend: { labels: { color: textColor } } },
+    scales: {
+      x: { ticks: { color: textColor }, grid: { color: gridColor } },
+      y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: gridColor } }
+    }
+  };
+
   if (chartHoras) chartHoras.destroy();
   chartHoras = new Chart(document.getElementById('chart-horas'), {
     type: 'bar',
     data: {
       labels,
       datasets: [
-        { label: 'Meta Proporcional (h)', data: metaHorasData, backgroundColor: '#94a3b8' },
-        { label: 'Horas Aplicadas (h)', data: horasData, backgroundColor: '#2563eb' }
+        { label: 'Meta Proporcional (h)', data: metaHorasData, backgroundColor: '#64748b' },
+        { label: 'Horas Aplicadas (h)', data: horasData, backgroundColor: primaryColor }
       ]
     },
-    options: { responsive: true, scales: { y: { beginAtZero: true } } }
+    options: chartOpts
   });
 
   if (chartDominio) chartDominio.destroy();
@@ -525,11 +583,11 @@ function renderDashboard() {
     data: {
       labels,
       datasets: [
-        { label: 'Peso na Prova (%)', data: cobrancaPct, backgroundColor: '#94a3b8' },
-        { label: 'Meu Nível de Acerto (%)', data: dominioPct, backgroundColor: '#16a34a' }
+        { label: 'Peso na Prova (%)', data: cobrancaPct, backgroundColor: '#64748b' },
+        { label: 'Meu Nível de Acerto (%)', data: dominioPct, backgroundColor: successColor }
       ]
     },
-    options: { responsive: true, scales: { y: { beginAtZero: true } } }
+    options: chartOpts
   });
 }
 
