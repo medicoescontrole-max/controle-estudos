@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Controle de Estudos</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=2" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -95,7 +95,7 @@
               </label>
               <label style="flex-direction:row; align-items:center; gap:6px; color:var(--muted);">
                 Regra:
-                <select id="ciclo-regra" onchange="renderCiclo()" style="width:auto;">
+                <select id="ciclo-regra" onchange="renderCiclo(); renderPlanoDia();" style="width:auto;">
                   <option value="pareto" selected>Pareto (peso)</option>
                   <option value="igual">Divisão igual</option>
                 </select>
@@ -369,6 +369,6 @@
     </div>
   </div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
