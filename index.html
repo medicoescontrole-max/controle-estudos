@@ -33,6 +33,7 @@
       </div>
       <nav class="tabs">
         <button class="tab active" data-tab="dashboard" onclick="trocarAba('dashboard')">Dashboard</button>
+        <button class="tab" data-tab="ciclo" onclick="trocarAba('ciclo')">Ciclo Semanal</button>
         <button class="tab" data-tab="registrar" onclick="trocarAba('registrar')">Registrar Sessão</button>
         <button class="tab" data-tab="materias" onclick="trocarAba('materias')">Banco de Matérias</button>
         <button class="tab" data-tab="edital" onclick="trocarAba('edital')">Estrutura da Prova (Pareto)</button>
@@ -43,6 +44,15 @@
     <main class="container">
       <!-- ABA 1: DASHBOARD -->
       <section id="tab-dashboard" class="tab-content active">
+        <!-- MISSÃO DE HOJE (CICLO + ATRASADOS) -->
+        <div class="card" id="card-missao-hoje" style="margin-bottom: 16px; border-left: 5px solid #2563eb;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <h3 style="margin:0;">📅 Missão de Hoje — <span id="missao-hoje-titulo">Carregando...</span></h3>
+            <small id="missao-hoje-meta" style="color:#475569; font-weight:600;"></small>
+          </div>
+          <div id="missao-hoje-lista"></div>
+        </div>
+
         <div class="kpi-grid">
           <div class="kpi-card"><span>Média Diária</span><strong id="kpi-media">0h 0m</strong></div>
           <div class="kpi-card"><span>Dias Estudados</span><strong id="kpi-dias">0</strong></div>
@@ -64,7 +74,50 @@
         </div>
       </section>
 
-      <!-- ABA 2: REGISTRAR SESSÃO -->
+      <!-- ABA 2: CICLO DE ESTUDOS SEMANAL -->
+      <section id="tab-ciclo" class="tab-content">
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div>
+              <h3 style="margin:0;">Ciclo de Estudos Semanal</h3>
+              <small id="ciclo-resumo" style="color:#64748b;"></small>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; font-size:0.9rem;">
+              <span>Regra de tempo:</span>
+              <select id="ciclo-regra" onchange="renderCiclo()">
+                <option value="pareto" selected>Proporcional ao peso (Pareto)</option>
+                <option value="igual">Divisão igual</option>
+              </select>
+            </div>
+          </div>
+
+          <form class="inline-form" onsubmit="salvarItemCiclo(event)" style="grid-template-columns: 1fr 2fr 1fr 90px 50px; margin-top: 14px;">
+            <select id="ciclo-dia" required>
+              <option value="1">Segunda</option>
+              <option value="2">Terça</option>
+              <option value="3">Quarta</option>
+              <option value="4">Quinta</option>
+              <option value="5">Sexta</option>
+              <option value="6">Sábado</option>
+              <option value="7">Domingo</option>
+            </select>
+            <select id="ciclo-materia" required></select>
+            <select id="ciclo-tipo">
+              <option value="Questões / Ativo">Questões / Ativo</option>
+              <option value="Leitura / Passivo">Leitura / Passivo</option>
+              <option value="Mesclado">Mesclado</option>
+              <option value="Revisão">Revisão</option>
+              <option value="Treino/Simulação">Treino/Simulação</option>
+            </select>
+            <input type="number" id="ciclo-questoes" min="0" value="10" placeholder="Questões" title="Meta de questões" />
+            <button type="submit" class="btn btn-primary">+</button>
+          </form>
+
+          <div id="ciclo-grid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 16px;"></div>
+        </div>
+      </section>
+
+      <!-- ABA 3: REGISTRAR SESSÃO -->
       <section id="tab-registrar" class="tab-content">
         <div class="card form-card">
           <h3>Nova Sessão de Estudo</h3>
@@ -105,7 +158,7 @@
         </div>
       </section>
 
-      <!-- ABA 3: BANCO DE MATÉRIAS + IMPORTADOR EXCEL -->
+      <!-- ABA 4: BANCO DE MATÉRIAS + IMPORTADOR EXCEL -->
       <section id="tab-materias" class="tab-content">
         <div class="card">
           <div class="card-header">
@@ -145,7 +198,7 @@
         </div>
       </section>
 
-      <!-- ABA 4: ESTRUTURA DA PROVA / PARETO 80/20 -->
+      <!-- ABA 5: ESTRUTURA DA PROVA / PARETO 80/20 -->
       <section id="tab-edital" class="tab-content">
         <div class="card">
           <h3>Estrutura da Prova e Pareto 80/20</h3>
@@ -168,7 +221,7 @@
         </div>
       </section>
 
-      <!-- ABA 5: ALERTAS E RELATÓRIO DE REVISÃO -->
+      <!-- ABA 6: ALERTAS E RELATÓRIO DE REVISÃO -->
       <section id="tab-revisoes" class="tab-content">
         <div class="card">
           <div class="card-header">
@@ -229,7 +282,7 @@
       <div style="background: #fef2f2; border: 1px solid #fecaca; padding: 12px; border-radius: 8px;">
         <h4 style="color: #991b1b; margin: 0 0 6px 0;">⚠️ Zona de Perigo: Excluir Frente</h4>
         <p style="font-size: 0.85rem; color: #7f1d1d; margin: 0 0 10px 0;">
-          <strong>Atenção:</strong> excluir esta frente apaga <strong>permanentemente</strong> do banco de dados todas as <strong>matérias, sessões de estudo, histórico de questões e pesos do edital</strong>. Esta ação não pode ser desfeita.<br><br>
+          <strong>Atenção:</strong> excluir esta frente apaga <strong>permanentemente</strong> do banco de dados todas as <strong>matérias, sessões de estudo, histórico de questões, ciclo semanal e pesos do edital</strong>. Esta ação não pode ser desfeita.<br><br>
           Para sua segurança, um backup completo em <strong>Excel (.xlsx)</strong> será baixado automaticamente antes da exclusão.
         </p>
         <button type="button" class="btn btn-danger" style="width: 100%;" onclick="exportarEExcluirFrente()">
