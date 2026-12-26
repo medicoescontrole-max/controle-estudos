@@ -1,4 +1,4 @@
-// === CONFIGURE AQUI COM OS DADOS DO SEU PROJETO SUPABASE ===
+// === CONFIGURAÇÃO SUPABASE ===
 const SUPABASE_URL = 'https://esrvemfipyksqkfhcbgt.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVzcnZlbWZpcHlrc3FrZmhjYmd0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgxMDAwMTcsImV4cCI6MjExMzY3NjAxN30.s8IFZj6DCzMhX2ZL5_9Sfb49G4y4RdA7kULvi1eKdk0';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -8,6 +8,7 @@ let materias = [];
 let sessoes = [];
 let editalPesos = [];
 let cicloItens = [];
+let selecionadosHoje = new Set();
 let chartHoras = null;
 let chartDominio = null;
 
@@ -15,26 +16,54 @@ const DIAS_SEMANA = {
   1: 'Segunda', 2: 'Terça', 3: 'Quarta',
   4: 'Quinta', 5: 'Sexta', 6: 'Sábado', 7: 'Domingo'
 };
-
 const TEMAS = ['azul', 'roxo', 'esmeralda', 'claro'];
-const TEMAS_LABEL = {
-  azul: '🎨 Azul',
-  roxo: '🎨 Roxo',
-  esmeralda: '🎨 Esmeralda',
-  claro: '🎨 Claro'
-};
+const TEMAS_LABEL = { azul: '🎨 Azul', roxo: '🎨 Roxo', esmeralda: '🎨 Esmeralda', claro: '🎨 Claro' };
 
 const fmtMin = (m) => `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`;
+const normKey = (s) => String(s || '').trim().toLowerCase();
 
-function getInicioSemanaStr() {
-  const agora = new Date();
-  const diaSem = agora.getDay() || 7;
-  const inicioSem = new Date(agora);
-  inicioSem.setDate(agora.getDate() - diaSem + 1);
-  return inicioSem.toISOString().slice(0, 10);
+function toISODate(d) {
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
 }
 
-// === TEMA / CORES ===
+function fmtDataBR(iso) {
+  if (!iso) return '';
+  const [a, m, d] = iso.split('-');
+  return `${d}/${m}`;
+}
+
+function getSegundaDaData(isoStr) {
+  const base = isoStr ? new Date(isoStr + 'T12:00:00') : new Date();
+  const dow = base.getDay() || 7;
+  base.setDate(base.getDate() - dow + 1);
+  return toISODate(base);
+}
+
+function getDataInicioCiclo() {
+  if (!frenteAtiva) return getSegundaDaData();
+  const salvo = localStorage.getItem(`ciclo_inicio_${frenteAtiva.id}`);
+  return salvo ? getSegundaDaData(salvo) : getSegundaDaData();
+}
+
+function salvarDataInicioCiclo(val) {
+  if (!frenteAtiva || !val) return;
+  const seg = getSegundaDaData(val);
+  localStorage.setItem(`ciclo_inicio_${frenteAtiva.id}`, seg);
+  const input = document.getElementById('ciclo-data-inicio');
+  if (input) input.value = seg;
+  renderCiclo();
+}
+
+function getDataDoDiaCiclo(diaSemana) {
+  const inicio = new Date(getDataInicioCiclo() + 'T12:00:00');
+  inicio.setDate(inicio.getDate() + (diaSemana - 1));
+  return toISODate(inicio);
+}
+
+// === TEMA ===
 function aplicarTema(tema) {
   document.body.dataset.theme = tema;
   const btn = document.getElementById('btn-tema');
@@ -49,6 +78,18 @@ function alternarTema() {
   aplicarTema(prox);
 }
 
+// === MENU EXCEL ===
+function toggleMenuExcel(e) {
+  e.stopPropagation();
+  document.getElementById('menu-excel')?.classList.toggle('hidden');
+}
+function fecharMenuExcel() {
+  document.getElementById('menu-excel')?.classList.add('hidden');
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.dropdown-wrap')) fecharMenuExcel();
+});
+
 // === INICIALIZAÇÃO ===
 document.addEventListener('DOMContentLoaded', () => {
   aplicarTema(localStorage.getItem('controle_estudos_tema') || 'azul');
@@ -56,7 +97,7 @@ document.addEventListener('DOMContentLoaded', () => {
   carregarFrentes();
 });
 
-// === LOBBY / FRENTES ===
+// === LOBBY ===
 async function carregarFrentes() {
   const { data } = await db.from('frentes').select('*').order('created_at');
   const grid = document.getElementById('frentes-grid');
@@ -83,9 +124,12 @@ async function criarFrente(e) {
 
 async function entrarFrente(frente) {
   frenteAtiva = frente;
+  selecionadosHoje.clear();
   document.getElementById('frente-ativa-titulo').textContent = frente.nome;
   document.getElementById('lobby-screen').classList.add('hidden');
   document.getElementById('workspace-screen').classList.remove('hidden');
+  const inputInicio = document.getElementById('ciclo-data-inicio');
+  if (inputInicio) inputInicio.value = getDataInicioCiclo();
   await carregarDadosFrente();
 }
 
@@ -100,7 +144,7 @@ function trocarAba(tab) {
   document.querySelectorAll('.tab-content').forEach(s => s.classList.toggle('active', s.id === `tab-${tab}`));
 }
 
-// === CARREGAR DADOS DA FRENTE ===
+// === CARREGAR DADOS ===
 async function carregarDadosFrente() {
   const [resMat, resSes, resEdital, resCiclo] = await Promise.all([
     db.from('materias').select('*').eq('frente_id', frenteAtiva.id).order('bloco').order('assunto'),
@@ -120,13 +164,11 @@ async function carregarDadosFrente() {
   renderRevisoes();
 }
 
-// === MATÉRIAS, FILTRO DINÂMICO & EXCEL ===
+// === BANCO DE MATÉRIAS, FILTRO DINÂMICO & PLANO DO DIA (PARETO) ===
 function toggleFormMateria() {
   const wrap = document.getElementById('wrap-form-materia');
   wrap.classList.toggle('hidden');
-  if (!wrap.classList.contains('hidden')) {
-    document.getElementById('mat-assunto')?.focus();
-  }
+  if (!wrap.classList.contains('hidden')) document.getElementById('mat-assunto')?.focus();
 }
 
 function limparFiltrosMaterias() {
@@ -137,6 +179,53 @@ function limparFiltrosMaterias() {
   renderMateriasTabela();
 }
 
+function toggleSelecionadoHoje(id, checked) {
+  if (checked) selecionadosHoje.add(id);
+  else selecionadosHoje.delete(id);
+  renderPlanoDia();
+}
+
+function limparPlanoDia() {
+  selecionadosHoje.clear();
+  renderMateriasTabela();
+  renderPlanoDia();
+}
+
+function pesoDaMateria(m) {
+  const freq = Number(m.frequencia) || 0;
+  if (freq > 0) return freq;
+  const mapa = { 'Altíssima': 4, 'Alta': 3, 'Média': 2, 'Baixa': 1 };
+  return mapa[m.cobranca] || 1;
+}
+
+function renderPlanoDia() {
+  const box = document.getElementById('plano-dia-box');
+  if (!box) return;
+  if (!selecionadosHoje.size) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+
+  const tempoTotal = Math.max(10, Number(document.getElementById('plano-dia-minutos')?.value) || 60);
+  const escolhidas = materias.filter(m => selecionadosHoje.has(m.id));
+  const somaPesos = escolhidas.reduce((s, m) => s + pesoDaMateria(m), 0) || 1;
+
+  document.getElementById('plano-dia-resumo').textContent =
+    `${escolhidas.length} tópico(s) • ${tempoTotal} min distribuídos por peso`;
+
+  document.getElementById('plano-dia-lista').innerHTML = escolhidas.map(m => {
+    const min = Math.round((pesoDaMateria(m) / somaPesos) * tempoTotal);
+    return `
+      <div class="plano-chip">
+        <span>${m.assunto} — ${m.topico}</span>
+        <strong>${min} min</strong>
+        <button type="button" class="btn-danger" style="padding:1px 6px; font-size:0.72rem;" onclick="toggleSelecionadoHoje('${m.id}', false); renderMateriasTabela();">×</button>
+      </div>
+    `;
+  }).join('');
+}
+
 function renderMaterias() {
   const optionsHtml = materias.length
     ? materias.map(m => `<option value="${m.id}">[${m.bloco || '-'}] ${m.assunto} — ${m.topico}</option>`).join('')
@@ -145,7 +234,6 @@ function renderMaterias() {
   const selSessao = document.getElementById('sessao-materia');
   if (selSessao) selSessao.innerHTML = optionsHtml;
 
-  // Popula dropdown de assuntos no filtro dinâmico
   const assuntosUnicos = [...new Set(materias.map(m => m.assunto.trim()).filter(Boolean))].sort();
   const selFiltroAssunto = document.getElementById('filtro-mat-assunto');
   if (selFiltroAssunto) {
@@ -155,6 +243,7 @@ function renderMaterias() {
   }
 
   renderMateriasTabela();
+  renderPlanoDia();
 }
 
 function renderMateriasTabela() {
@@ -180,6 +269,7 @@ function renderMateriasTabela() {
 
   document.getElementById('tabela-materias').innerHTML = filtradas.map(m => `
     <tr>
+      <td><input type="checkbox" ${selecionadosHoje.has(m.id) ? 'checked' : ''} onchange="toggleSelecionadoHoje('${m.id}', this.checked)" title="Incluir no Plano do Dia" /></td>
       <td><input type="checkbox" ${m.concluido ? 'checked' : ''} onchange="toggleConcluido('${m.id}', this.checked)" /></td>
       <td>${m.bloco || ''}</td>
       <td>${m.assunto}</td>
@@ -200,7 +290,7 @@ function renderMateriasTabela() {
       </td>
       <td><button class="btn-danger" onclick="excluirMateria('${m.id}')">×</button></td>
     </tr>
-  `).join('') || '<tr><td colspan="9" style="color:var(--muted); text-align:center;">Nenhuma matéria encontrada para este filtro.</td></tr>';
+  `).join('') || '<tr><td colspan="10" style="color:var(--muted); text-align:center;">Nenhuma matéria encontrada para este filtro.</td></tr>';
 }
 
 async function adicionarMateria(e) {
@@ -220,7 +310,7 @@ async function adicionarMateria(e) {
 }
 
 async function toggleConcluido(id, concluido) { await db.from('materias').update({ concluido }).eq('id', id); carregarDadosFrente(); }
-async function atualizarFrequencia(id, frequencia) { await db.from('materias').update({ frequencia: Number(frequencia) }).eq('id', id); }
+async function atualizarFrequencia(id, frequencia) { await db.from('materias').update({ frequencia: Number(frequencia) }).eq('id', id); renderPlanoDia(); }
 async function atualizarTipoRevisao(id, tipo_revisao) { await db.from('materias').update({ tipo_revisao }).eq('id', id); renderRevisoes(); }
 async function excluirMateria(id) { if (confirm('Excluir este tópico?')) { await db.from('materias').delete().eq('id', id); carregarDadosFrente(); } }
 
@@ -234,6 +324,23 @@ function baixarModeloExcel() {
   XLSX.writeFile(wb, 'modelo_materias.xlsx');
 }
 
+function exportarTodasMaterias() {
+  const rows = materias.map(m => ({
+    Bloco: m.bloco || '',
+    Assunto: m.assunto,
+    Tópico: m.topico,
+    Subtópico: m.subtopico || '',
+    Cobrança: m.cobranca || '',
+    'Frequência (%)': m.frequencia ?? 0,
+    Concluído: m.concluido ? 'Sim' : 'Não',
+    Revisão: m.tipo_revisao || 'Semanal'
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Materias');
+  XLSX.writeFile(wb, `materias_${frenteAtiva.nome.replace(/[^a-zA-Z0-9_-]/g, '_')}.xlsx`);
+}
+
 function calcularCobrancaAuto(frequencia) {
   if (frequencia >= 10) return 'Altíssima';
   if (frequencia >= 5) return 'Alta';
@@ -241,6 +348,7 @@ function calcularCobrancaAuto(frequencia) {
   return 'Baixa';
 }
 
+// IMPORTAÇÃO INTELIGENTE (SEM DUPLICADOS)
 function importarExcel(e) {
   const file = e.target.files[0];
   if (!file) return;
@@ -249,23 +357,64 @@ function importarExcel(e) {
     const wb = XLSX.read(evt.target.result, { type: 'binary' });
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
 
-    const payload = rows.map(r => {
+    const existentesMap = new Map(
+      materias.map(m => [
+        `${normKey(m.bloco)}|${normKey(m.assunto)}|${normKey(m.topico)}|${normKey(m.subtopico)}`,
+        m
+      ])
+    );
+
+    const paraInserir = [];
+    const paraAtualizar = [];
+    let ignorados = 0;
+
+    for (const r of rows) {
+      const bloco = String(r.Bloco || r.bloco || '').trim();
+      const assunto = String(r.Assunto || r.assunto || '').trim();
+      const topico = String(r.Tópico || r.Topico || r.topico || '').trim();
+      const subtopico = String(r.Subtópico || r.Subtopico || r.subtopico || '').trim();
+      if (!assunto || !topico) continue;
+
       const rawFreq = r['Frequência (%)'] ?? r.Frequencia ?? r.frequencia ?? 0;
       const freq = Number(String(rawFreq).replace('%', '').replace(',', '.')) || 0;
       const cobrancaManual = String(r.Cobrança || r.Cobranca || r.cobranca || '').trim();
-      return {
-        frente_id: frenteAtiva.id,
-        bloco: String(r.Bloco || r.bloco || ''),
-        assunto: String(r.Assunto || r.assunto || '').trim(),
-        topico: String(r.Tópico || r.Topico || r.topico || '').trim(),
-        subtopico: String(r.Subtópico || r.Subtopico || r.subtopico || '').trim(),
-        cobranca: cobrancaManual || (freq > 0 ? calcularCobrancaAuto(freq) : 'Média'),
-        frequencia: freq
-      };
-    }).filter(r => r.assunto && r.topico);
+      const cobranca = cobrancaManual || (freq > 0 ? calcularCobrancaAuto(freq) : 'Média');
 
-    if (payload.length && confirm(`Importar ${payload.length} tópicos para "${frenteAtiva.nome}"?`)) {
-      await db.from('materias').insert(payload);
+      const chave = `${normKey(bloco)}|${normKey(assunto)}|${normKey(topico)}|${normKey(subtopico)}`;
+      const existente = existentesMap.get(chave);
+
+      if (!existente) {
+        paraInserir.push({ frente_id: frenteAtiva.id, bloco, assunto, topico, subtopico, cobranca, frequencia: freq });
+      } else {
+        const freqMudou = Math.abs((Number(existente.frequencia) || 0) - freq) > 0.001;
+        const cobMudou = normKey(existente.cobranca) !== normKey(cobranca);
+        if (freqMudou || cobMudou) {
+          paraAtualizar.push({ id: existente.id, frequencia: freq, cobranca });
+        } else {
+          ignorados++;
+        }
+      }
+    }
+
+    if (!paraInserir.length && !paraAtualizar.length) {
+      alert(`Nenhuma novidade encontrada. (${ignorados} registro(s) já estavam iguais no banco.)`);
+      e.target.value = '';
+      return;
+    }
+
+    const ok = confirm(
+      `Validação concluída:\n` +
+      `• ${paraInserir.length} novo(s) para inserir\n` +
+      `• ${paraAtualizar.length} existente(s) para atualizar (% ou cobrança)\n` +
+      `• ${ignorados} idêntico(s) ignorado(s)\n\n` +
+      `Deseja aplicar essas alterações?`
+    );
+
+    if (ok) {
+      if (paraInserir.length) await db.from('materias').insert(paraInserir);
+      for (const u of paraAtualizar) {
+        await db.from('materias').update({ frequencia: u.frequencia, cobranca: u.cobranca }).eq('id', u.id);
+      }
       carregarDadosFrente();
     }
     e.target.value = '';
@@ -273,7 +422,7 @@ function importarExcel(e) {
   reader.readAsBinaryString(file);
 }
 
-// === CICLO DE ESTUDOS SEMANAL (POR ASSUNTO) ===
+// === CICLO SEMANAL (COM DATAS, ASSUNTO LIVRE E PROGRESSO PARCIAL) ===
 function getAssuntoDoItemCiclo(item, matMap) {
   if (item.assunto) return item.assunto;
   const m = matMap[item.materia_id];
@@ -304,9 +453,11 @@ function calcularMinutosCiclo(itens) {
 
 async function salvarItemCiclo(e) {
   e.preventDefault();
-  const assunto = document.getElementById('ciclo-assunto').value;
+  const assuntoLivre = document.getElementById('ciclo-assunto-livre').value.trim();
+  const assuntoSel = document.getElementById('ciclo-assunto').value.trim();
+  const assunto = assuntoLivre || assuntoSel;
   if (!assunto) {
-    alert('Selecione um assunto válido (cadastre matérias no Banco primeiro).');
+    alert('Selecione um assunto ou digite um assunto livre (ex: Redação, Revisão).');
     return;
   }
   const payload = {
@@ -322,6 +473,7 @@ async function salvarItemCiclo(e) {
     alert('Erro ao salvar no ciclo: ' + error.message);
     return;
   }
+  document.getElementById('ciclo-assunto-livre').value = '';
   carregarDadosFrente();
 }
 
@@ -338,47 +490,59 @@ function irParaBancoDoAssunto(assunto) {
 }
 
 function renderCiclo() {
-  // Popula dropdown apenas com Assuntos únicos
   const assuntosUnicos = [...new Set(materias.map(m => m.assunto.trim()).filter(Boolean))].sort();
   const selAssunto = document.getElementById('ciclo-assunto');
   if (selAssunto) {
     const valAtual = selAssunto.value;
-    selAssunto.innerHTML = assuntosUnicos.length
-      ? '<option value="">Selecione o assunto...</option>' +
-        assuntosUnicos.map(a => `<option value="${a}" ${a === valAtual ? 'selected' : ''}>${a}</option>`).join('')
-      : '<option value="">Cadastre matérias no Banco primeiro</option>';
+    selAssunto.innerHTML = '<option value="">Selecione o assunto...</option>' +
+      assuntosUnicos.map(a => `<option value="${a}" ${a === valAtual ? 'selected' : ''}>${a}</option>`).join('');
   }
+
+  const inputInicio = document.getElementById('ciclo-data-inicio');
+  const inicioCiclo = getDataInicioCiclo();
+  if (inputInicio) inputInicio.value = inicioCiclo;
+  const fimCiclo = getDataDoDiaCiclo(7);
 
   const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
   const minPorItem = calcularMinutosCiclo(cicloItens);
-  const inicioSemStr = getInicioSemanaStr();
-  const hojeDiaSem = new Date().getDay() || 7;
+  const hojeStr = toISODate(new Date());
 
-  // Quais assuntos já tiveram pelo menos uma sessão esta semana
-  const assuntosFeitosSemana = new Set(
-    sessoes
-      .filter(s => s.data_estudo >= inicioSemStr)
-      .map(s => matMap[s.materia_id]?.assunto?.toLowerCase())
-      .filter(Boolean)
-  );
+  // Soma minutos estudados por (data + assunto)
+  const minFeitosPorDataAssunto = {};
+  sessoes.forEach(s => {
+    const ass = matMap[s.materia_id]?.assunto?.toLowerCase();
+    if (!ass) return;
+    const key = `${s.data_estudo}|${ass}`;
+    minFeitosPorDataAssunto[key] = (minFeitosPorDataAssunto[key] || 0) + (Number(s.minutos_aplicados) || 0);
+  });
 
   const metaSemMin = frenteAtiva.meta_semanal_minutos || 840;
   document.getElementById('ciclo-resumo').textContent =
-    `${cicloItens.length} blocos configurados • Meta semanal: ${(metaSemMin / 60).toFixed(1)}h`;
+    `Semana: ${fmtDataBR(inicioCiclo)} a ${fmtDataBR(fimCiclo)} • ${cicloItens.length} blocos • Meta: ${(metaSemMin / 60).toFixed(1)}h`;
 
   const grid = document.getElementById('ciclo-grid');
   grid.innerHTML = [1, 2, 3, 4, 5, 6, 7].map(dia => {
+    const dataDia = getDataDoDiaCiclo(dia);
+    const isHoje = dataDia === hojeStr;
     const itensDia = cicloItens.filter(i => i.dia_semana === dia);
     const totalDiaMin = itensDia.reduce((s, i) => s + (minPorItem[i.id] || 0), 0);
-    const isHoje = dia === hojeDiaSem;
 
     const cardsHtml = itensDia.map(item => {
       const assunto = getAssuntoDoItemCiclo(item, matMap);
-      const feito = assuntosFeitosSemana.has(assunto.toLowerCase());
-      const atrasado = !feito && dia < hojeDiaSem;
-      const min = minPorItem[item.id] || 0;
-      const statusClass = feito ? 'feito' : (atrasado ? 'atrasado' : '');
-      const statusTxt = feito ? '✓ Concluído' : (atrasado ? '⚠ Atrasado' : '○ Pendente');
+      const metaMin = minPorItem[item.id] || 0;
+      const feitoMin = minFeitosPorDataAssunto[`${dataDia}|${assunto.toLowerCase()}`] || 0;
+      const faltamMin = Math.max(0, metaMin - feitoMin);
+      const pct = metaMin > 0 ? Math.min(100, Math.round((feitoMin / metaMin) * 100)) : 0;
+
+      const concluido = feitoMin >= metaMin && metaMin > 0;
+      const parcial = !concluido && feitoMin > 0;
+      const atrasado = !concluido && dataDia < hojeStr;
+
+      const statusClass = concluido ? 'feito' : (atrasado ? 'atrasado' : (parcial ? 'parcial' : ''));
+      const statusTxt = concluido ? '✓ Concluído' : (atrasado ? '⚠ Atrasado' : (parcial ? '◐ Em andamento' : '○ Pendente'));
+      const tempoInfo = concluido
+        ? `${feitoMin}m / ${metaMin}m`
+        : (feitoMin > 0 ? `${feitoMin}m / ${metaMin}m (faltam ${faltamMin}m)` : `⏱ ${metaMin}m`);
 
       return `
         <div class="ciclo-item-card ${statusClass}">
@@ -386,12 +550,15 @@ function renderCiclo() {
             <strong style="font-size:0.88rem;">${assunto}</strong>
             <button class="btn-danger" style="padding:1px 6px; font-size:0.75rem;" onclick="excluirItemCiclo('${item.id}')">×</button>
           </div>
-          <div style="font-size:0.76rem; color:var(--muted); margin:2px 0;">${item.tipo}</div>
-          <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; margin-top:4px;">
-            <span>⏱ ${min}m • 🎯 ${item.questoes_meta || 0}q</span>
+          <div style="font-size:0.76rem; color:var(--muted); margin:2px 0;">${item.tipo} • 🎯 ${item.questoes_meta || 0}q</div>
+          <div style="font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; gap:4px; margin-top:4px; flex-wrap:wrap;">
+            <span>${tempoInfo}</span>
             <span>${statusTxt}</span>
           </div>
-          ${!feito ? `<button class="btn btn-ghost" style="width:100%; margin-top:6px; padding:4px; font-size:0.75rem;" onclick="irParaBancoDoAssunto('${assunto.replace(/'/g, "\\'")}')">📚 Ver tópicos</button>` : ''}
+          <div class="progress-mini"><div class="progress-mini-bar" style="width:${pct}%"></div></div>
+          ${!concluido && assuntosUnicos.some(a => a.toLowerCase() === assunto.toLowerCase())
+            ? `<button class="btn btn-ghost" style="width:100%; margin-top:6px; padding:4px; font-size:0.75rem;" onclick="irParaBancoDoAssunto('${assunto.replace(/'/g, "\\'")}')">📚 Ver tópicos</button>`
+            : ''}
         </div>
       `;
     }).join('') || '<p style="font-size:0.8rem; color:var(--muted);">Livre / Sem bloco</p>';
@@ -399,7 +566,7 @@ function renderCiclo() {
     return `
       <div class="ciclo-dia-col ${isHoje ? 'is-hoje' : ''}">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid var(--border); padding-bottom:4px;">
-          <strong style="font-size:0.9rem;">${DIAS_SEMANA[dia]} ${isHoje ? '(Hoje)' : ''}</strong>
+          <strong style="font-size:0.88rem;">${DIAS_SEMANA[dia]} ${fmtDataBR(dataDia)} ${isHoje ? '• Hoje' : ''}</strong>
           <small style="color:var(--muted);">${fmtMin(totalDiaMin)}</small>
         </div>
         ${cardsHtml}
@@ -408,29 +575,37 @@ function renderCiclo() {
   }).join('');
 
   // Missão de Hoje no Dashboard
-  document.getElementById('missao-hoje-titulo').textContent = `${DIAS_SEMANA[hojeDiaSem]} (${new Date().toLocaleDateString('pt-BR')})`;
-  const atrasados = cicloItens.filter(i => i.dia_semana < hojeDiaSem && !assuntosFeitosSemana.has(getAssuntoDoItemCiclo(i, matMap).toLowerCase()));
-  const doDia = cicloItens.filter(i => i.dia_semana === hojeDiaSem);
-  const metaHojeMin = doDia.reduce((s, i) => s + (minPorItem[i.id] || 0), 0);
+  const hojeDiaSem = new Date().getDay() || 7;
+  document.getElementById('missao-hoje-titulo').textContent = `${DIAS_SEMANA[hojeDiaSem]} (${fmtDataBR(hojeStr)})`;
+
+  const enriquecidos = cicloItens.map(i => {
+    const dataDia = getDataDoDiaCiclo(i.dia_semana);
+    const assunto = getAssuntoDoItemCiclo(i, matMap);
+    const metaMin = minPorItem[i.id] || 0;
+    const feitoMin = minFeitosPorDataAssunto[`${dataDia}|${assunto.toLowerCase()}`] || 0;
+    return { ...i, dataDia, assunto, metaMin, feitoMin, faltamMin: Math.max(0, metaMin - feitoMin), concluido: feitoMin >= metaMin && metaMin > 0 };
+  });
+
+  const atrasados = enriquecidos.filter(i => i.dataDia < hojeStr && !i.concluido);
+  const doDia = enriquecidos.filter(i => i.dataDia === hojeStr);
+  const metaHojeMin = doDia.reduce((s, i) => s + i.metaMin, 0);
   document.getElementById('missao-hoje-meta').textContent = `Meta do dia: ${fmtMin(metaHojeMin)}`;
 
   const renderLinhaMissao = (item, tagAtrasado) => {
-    const assunto = getAssuntoDoItemCiclo(item, matMap);
-    const feito = assuntosFeitosSemana.has(assunto.toLowerCase());
-    const min = minPorItem[item.id] || 0;
-    const statusClass = feito ? 'feito' : (tagAtrasado ? 'atrasado' : '');
-    const badge = feito
+    const statusClass = item.concluido ? 'feito' : (tagAtrasado ? 'atrasado' : (item.feitoMin > 0 ? 'parcial' : ''));
+    const badge = item.concluido
       ? '<span style="color:var(--success); font-weight:700;">✓ CONCLUÍDO</span>'
-      : (tagAtrasado ? `<span style="color:var(--warning); font-weight:700;">⚠ ATRASADO (${DIAS_SEMANA[item.dia_semana].slice(0,3)})</span>` : '<span style="color:var(--primary); font-weight:700;">○ PENDENTE</span>');
+      : (tagAtrasado ? `<span style="color:var(--warning); font-weight:700;">⚠ ATRASADO (${fmtDataBR(item.dataDia)})</span>` : '<span style="color:var(--primary); font-weight:700;">○ PENDENTE</span>');
+    const temNoBanco = assuntosUnicos.some(a => a.toLowerCase() === item.assunto.toLowerCase());
 
     return `
       <div class="ciclo-item-card ${statusClass}" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div>
           <div style="font-size:0.75rem;">${badge}</div>
-          <div style="font-size:0.9rem; font-weight:600;">${assunto}</div>
-          <small style="color:var(--muted);">⏱ ${min} min • 🎯 ${item.questoes_meta || 0} questões • ${item.tipo}</small>
+          <div style="font-size:0.9rem; font-weight:600;">${item.assunto}</div>
+          <small style="color:var(--muted);">⏱ ${item.feitoMin}m / ${item.metaMin}m${!item.concluido ? ` (faltam ${item.faltamMin}m)` : ''} • 🎯 ${item.questoes_meta || 0}q • ${item.tipo}</small>
         </div>
-        ${!feito ? `<button class="btn btn-primary" style="padding:6px 12px; font-size:0.82rem;" onclick="irParaBancoDoAssunto('${assunto.replace(/'/g, "\\'")}')">📚 Escolher tópico</button>` : ''}
+        ${!item.concluido && temNoBanco ? `<button class="btn btn-primary" style="padding:6px 12px; font-size:0.82rem;" onclick="irParaBancoDoAssunto('${item.assunto.replace(/'/g, "\\'")}')">📚 Escolher tópico</button>` : ''}
       </div>
     `;
   };
@@ -462,13 +637,7 @@ async function salvarEditalPeso(e) {
     { frente_id: frenteAtiva.id, assunto, questoes_prova, valor_questao, pontos_prova },
     { onConflict: 'frente_id,assunto' }
   );
-
-  if (error) {
-    alert('Erro ao salvar: ' + error.message);
-    console.error(error);
-    return;
-  }
-
+  if (error) { alert('Erro ao salvar: ' + error.message); return; }
   e.target.reset();
   carregarDadosFrente();
 }
@@ -533,10 +702,7 @@ async function salvarSessao(e) {
 async function excluirSessao(id) {
   if (!confirm('Excluir este registro de sessão?')) return;
   const { error } = await db.from('sessoes_estudo').delete().eq('id', id);
-  if (error) {
-    alert('Erro ao excluir sessão: ' + error.message);
-    return;
-  }
+  if (error) { alert('Erro ao excluir sessão: ' + error.message); return; }
   carregarDadosFrente();
 }
 
@@ -568,12 +734,12 @@ function renderDashboard() {
   const totalC = sessoes.reduce((a, s) => a + s.questoes_corretas, 0);
   const pctAcerto = totalQ ? Math.round((totalC / totalQ) * 100) : 0;
 
-  const hojeStr = new Date().toISOString().slice(0, 10);
+  const hojeStr = toISODate(new Date());
   const minHoje = sessoes.filter(s => s.data_estudo === hojeStr).reduce((a, s) => a + s.minutos_aplicados, 0);
 
   const agora = new Date();
   const diaSem = agora.getDay() || 7;
-  const inicioSemStr = getInicioSemanaStr();
+  const inicioSemStr = getSegundaDaData();
   const minSemana = sessoes.filter(s => s.data_estudo >= inicioSemStr).reduce((a, s) => a + s.minutos_aplicados, 0);
   const metaSem = frenteAtiva.meta_semanal_minutos || 840;
   const faltante = Math.max(0, metaSem - minSemana);
@@ -590,9 +756,7 @@ function renderDashboard() {
   document.getElementById('kpi-ritmo').textContent = faltante > 0 ? `Ritmo: ${Math.ceil(faltante / diasRestantes)}m/dia` : 'Meta batida!';
 
   const porAssunto = {};
-  materias.forEach(m => {
-    if (!porAssunto[m.assunto]) porAssunto[m.assunto] = { min: 0, q: 0, c: 0 };
-  });
+  materias.forEach(m => { if (!porAssunto[m.assunto]) porAssunto[m.assunto] = { min: 0, q: 0, c: 0 }; });
   const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
   sessoes.forEach(s => {
     const m = matMap[s.materia_id];
@@ -612,7 +776,6 @@ function renderDashboard() {
     const taxaAcerto = porAssunto[l].q ? (porAssunto[l].c / porAssunto[l].q) : 0;
     return +(cobrancaPct[i] * taxaAcerto).toFixed(1);
   });
-
   const metaSemHoras = metaSem / 60;
   const metaHorasData = labels.map((l, i) => +((cobrancaPct[i] / 100) * metaSemHoras).toFixed(2));
 
@@ -621,7 +784,6 @@ function renderDashboard() {
   const gridColor = cs.getPropertyValue('--border').trim() || '#263348';
   const primaryColor = cs.getPropertyValue('--primary').trim() || '#3b82f6';
   const successColor = cs.getPropertyValue('--success').trim() || '#10b981';
-
   const chartOpts = {
     responsive: true,
     plugins: { legend: { labels: { color: textColor } } },
@@ -674,7 +836,6 @@ function calcularRevisoes() {
     if (acerto !== null && acerto < minAcerto) motivo = 'critica';
     else if (m.tipo_revisao === 'Semanal' && (dias === null || dias >= 7)) motivo = 'semanal';
     else if (m.tipo_revisao === 'Mensal' && dias !== null && dias >= 30) motivo = 'mensal';
-
     return { ...m, acerto, dias, motivo };
   }).filter(r => r.motivo);
 }
@@ -711,7 +872,7 @@ function exportarRelatorioRevisao() {
   XLSX.writeFile(wb, `revisoes_${frenteAtiva.nome}.xlsx`);
 }
 
-// === CONFIGURAR FRENTE & EXCLUSÃO SEGURA ===
+// === CONFIGURAR / EXCLUIR FRENTE ===
 function abrirModalConfig() {
   if (!frenteAtiva) return;
   document.getElementById('cfg-nome').value = frenteAtiva.nome;
@@ -719,10 +880,7 @@ function abrirModalConfig() {
   document.getElementById('cfg-cor').value = frenteAtiva.cor || '#2563eb';
   document.getElementById('modal-config').classList.remove('hidden');
 }
-
-function fecharModalConfig() {
-  document.getElementById('modal-config').classList.add('hidden');
-}
+function fecharModalConfig() { document.getElementById('modal-config').classList.add('hidden'); }
 
 async function salvarConfigFrente(e) {
   e.preventDefault();
@@ -731,20 +889,13 @@ async function salvarConfigFrente(e) {
   const cor = document.getElementById('cfg-cor').value;
   const meta_semanal_minutos = Math.round(horas * 60);
 
-  const { error } = await db.from('frentes')
-    .update({ nome, meta_semanal_minutos, cor })
-    .eq('id', frenteAtiva.id);
-
-  if (error) {
-    alert('Erro ao salvar configurações: ' + error.message);
-    return;
-  }
+  const { error } = await db.from('frentes').update({ nome, meta_semanal_minutos, cor }).eq('id', frenteAtiva.id);
+  if (error) { alert('Erro ao salvar configurações: ' + error.message); return; }
 
   frenteAtiva.nome = nome;
   frenteAtiva.meta_semanal_minutos = meta_semanal_minutos;
   frenteAtiva.cor = cor;
   document.getElementById('frente-ativa-titulo').textContent = nome;
-
   fecharModalConfig();
   carregarFrentes();
   renderEdital();
@@ -754,88 +905,52 @@ async function salvarConfigFrente(e) {
 
 function exportarBackupCompletoFrente() {
   const wb = XLSX.utils.book_new();
-
-  const wsFrente = XLSX.utils.json_to_sheet([{
-    ID: frenteAtiva.id,
-    Nome: frenteAtiva.nome,
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([{
+    ID: frenteAtiva.id, Nome: frenteAtiva.nome,
     Meta_Semanal_Horas: +(frenteAtiva.meta_semanal_minutos / 60).toFixed(2),
-    Cor: frenteAtiva.cor,
-    Exportado_Em: new Date().toLocaleString('pt-BR')
-  }]);
-  XLSX.utils.book_append_sheet(wb, wsFrente, 'Frente');
+    Cor: frenteAtiva.cor, Exportado_Em: new Date().toLocaleString('pt-BR')
+  }]), 'Frente');
 
-  const wsMat = XLSX.utils.json_to_sheet(materias.map(m => ({
-    Bloco: m.bloco || '',
-    Assunto: m.assunto,
-    Tópico: m.topico,
-    Subtópico: m.subtopico || '',
-    Concluído: m.concluido ? 'Sim' : 'Não',
-    Cobrança: m.cobranca || '',
-    'Frequência (%)': m.frequencia ?? 0,
-    Revisão: m.tipo_revisao || 'Nenhuma'
-  })));
-  XLSX.utils.book_append_sheet(wb, wsMat, 'Materias');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(materias.map(m => ({
+    Bloco: m.bloco || '', Assunto: m.assunto, Tópico: m.topico, Subtópico: m.subtopico || '',
+    Concluído: m.concluido ? 'Sim' : 'Não', Cobrança: m.cobranca || '', 'Frequência (%)': m.frequencia ?? 0, Revisão: m.tipo_revisao || 'Nenhuma'
+  }))), 'Materias');
 
   const matMap = Object.fromEntries(materias.map(m => [m.id, `${m.assunto} — ${m.topico}`]));
-  const wsSes = XLSX.utils.json_to_sheet(sessoes.map(s => ({
-    Data: s.data_estudo,
-    Matéria_Tópico: matMap[s.materia_id] || s.materia_id,
-    Tipo: s.tipo,
-    Minutos: s.minutos_aplicados,
-    Questões_Resolvidas: s.questoes_resolvidas,
-    Questões_Corretas: s.questoes_corretas,
-    Observação: s.observacao || ''
-  })));
-  XLSX.utils.book_append_sheet(wb, wsSes, 'Sessoes_Estudo');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sessoes.map(s => ({
+    Data: s.data_estudo, Matéria_Tópico: matMap[s.materia_id] || s.materia_id, Tipo: s.tipo,
+    Minutos: s.minutos_aplicados, Questões_Resolvidas: s.questoes_resolvidas, Questões_Corretas: s.questoes_corretas, Observação: s.observacao || ''
+  }))), 'Sessoes_Estudo');
 
-  const wsEdital = XLSX.utils.json_to_sheet(editalPesos.map(e => ({
-    Matéria: e.assunto,
-    Questões_Prova: e.questoes_prova,
-    Valor_Questão: e.valor_questao ?? 1,
-    Pontos: e.pontos_prova
-  })));
-  XLSX.utils.book_append_sheet(wb, wsEdital, 'Estrutura_Prova');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(editalPesos.map(e => ({
+    Matéria: e.assunto, Questões_Prova: e.questoes_prova, Valor_Questão: e.valor_questao ?? 1, Pontos: e.pontos_prova
+  }))), 'Estrutura_Prova');
 
-  const wsCiclo = XLSX.utils.json_to_sheet(cicloItens.map(c => ({
-    Dia: DIAS_SEMANA[c.dia_semana] || c.dia_semana,
-    Assunto: c.assunto || (matMap[c.materia_id] || c.materia_id),
-    Tipo: c.tipo,
-    Meta_Questões: c.questoes_meta || 0
-  })));
-  XLSX.utils.book_append_sheet(wb, wsCiclo, 'Ciclo_Semanal');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cicloItens.map(c => ({
+    Dia: DIAS_SEMANA[c.dia_semana] || c.dia_semana, Assunto: c.assunto || (matMap[c.materia_id] || c.materia_id),
+    Tipo: c.tipo, Meta_Questões: c.questoes_meta || 0
+  }))), 'Ciclo_Semanal');
 
-  const nomeArquivo = `BACKUP_${frenteAtiva.nome.replace(/[^a-zA-Z0-9_-]/g, '_')}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const nomeArquivo = `BACKUP_${frenteAtiva.nome.replace(/[^a-zA-Z0-9_-]/g, '_')}_${toISODate(new Date())}.xlsx`;
   XLSX.writeFile(wb, nomeArquivo);
 }
 
 async function exportarEExcluirFrente() {
   exportarBackupCompletoFrente();
-
   const confirmacao = prompt(
     `O backup completo em Excel (.xlsx) foi baixado!\n\n` +
-    `ATENÇÃO: Excluir a frente "${frenteAtiva.nome}" apagará PERMANENTEMENTE:\n` +
-    `• ${materias.length} tópicos do Banco de Matérias\n` +
-    `• ${sessoes.length} sessões de estudo e histórico de questões\n` +
-    `• ${editalPesos.length} registros da Estrutura da Prova (Pareto)\n` +
-    `• ${cicloItens.length} blocos do Ciclo Semanal\n\n` +
-    `Para confirmar a exclusão definitiva, digite exatamente o nome da frente:\n${frenteAtiva.nome}`
+    `Para confirmar a exclusão definitiva de "${frenteAtiva.nome}", digite o nome exato da frente:`
   );
-
   if (confirmacao === null || confirmacao.trim() !== frenteAtiva.nome) {
-    alert('Exclusão cancelada. O backup foi salvo e nenhum dado foi apagado.');
+    alert('Exclusão cancelada.');
     return;
   }
-
   await db.from('ciclo_estudos').delete().eq('frente_id', frenteAtiva.id);
   await db.from('sessoes_estudo').delete().eq('frente_id', frenteAtiva.id);
   await db.from('edital_pesos').delete().eq('frente_id', frenteAtiva.id);
   await db.from('materias').delete().eq('frente_id', frenteAtiva.id);
   const { error } = await db.from('frentes').delete().eq('id', frenteAtiva.id);
-
-  if (error) {
-    alert('Erro ao excluir frente: ' + error.message);
-    return;
-  }
+  if (error) { alert('Erro ao excluir frente: ' + error.message); return; }
 
   alert(`A frente "${frenteAtiva.nome}" foi excluída com sucesso.`);
   fecharModalConfig();
