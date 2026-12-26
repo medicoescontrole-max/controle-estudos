@@ -213,25 +213,25 @@ body {
 .dropdown-item small { color: var(--muted); font-size: 0.72rem; }
 .dropdown-item:hover { background: var(--primary-soft); color: var(--primary); }
 
-/* KPIS & GRÁFICOS */
+/* KPIS & GRÁFICOS (7 cards na mesma linha no desktop) */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
   margin-bottom: 16px;
 }
 .kpi-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 14px 16px;
+  padding: 13px 14px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
-.kpi-card span { font-size: 0.78rem; color: var(--muted); }
-.kpi-card strong { font-size: 1.35rem; color: var(--text); }
-.kpi-card small { font-size: 0.75rem; color: var(--muted); }
+.kpi-card span { font-size: 0.76rem; color: var(--muted); white-space: nowrap; }
+.kpi-card strong { font-size: 1.25rem; color: var(--text); white-space: nowrap; }
+.kpi-card small { font-size: 0.73rem; color: var(--muted); white-space: nowrap; }
 .charts-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
@@ -290,7 +290,6 @@ input[type="checkbox"] { width: auto; cursor: pointer; }
   margin-bottom: 10px;
 }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--muted); }
-.file-btn { display: inline-flex; align-items: center; }
 
 /* FILTROS EM LINHA */
 .filter-bar {
@@ -328,11 +327,7 @@ label { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; col
   gap: 8px;
   margin-bottom: 8px;
 }
-.plano-dia-lista {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
+.plano-dia-lista { display: flex; flex-wrap: wrap; gap: 8px; }
 .plano-chip {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -433,7 +428,23 @@ th { color: var(--muted); font-weight: 600; background: var(--surface-2); }
   transition: all 0.15s;
 }
 .btn-filtro-missao:hover { color: var(--text); }
-.btn-filtro-missao.active {
-  background: var(--primary);
-  color: #fff;
+.btn-filtro-missao.active { background: var(--primary); color: #fff; }
+
+/* SIMULADOS */
+.atencao-lista { display: flex; flex-direction: column; gap: 8px; }
+.atencao-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--danger);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.86rem;
 }
+.atencao-item.amarelo { border-left-color: var(--warning); }
+.pct-critico { color: var(--danger); font-weight: 700; }
+.pct-alerta { color: var(--warning); font-weight: 700; }
+.pct-bom { color: var(--success); font-weight: 700; }
+.sim-linha-ativa { background: var(--primary-soft); }
