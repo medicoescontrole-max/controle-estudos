@@ -9,6 +9,7 @@ let sessoes = [];
 let editalPesos = [];
 let cicloItens = [];
 let selecionadosHoje = new Set();
+let filtroMissao = 'hoje';
 let chartHoras = null;
 let chartDominio = null;
 
@@ -61,6 +62,14 @@ function getDataDoDiaCiclo(diaSemana) {
   const inicio = new Date(getDataInicioCiclo() + 'T12:00:00');
   inicio.setDate(inicio.getDate() + (diaSemana - 1));
   return toISODate(inicio);
+}
+
+function setFiltroMissao(filtro) {
+  filtroMissao = filtro;
+  document.querySelectorAll('.btn-filtro-missao').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.filtro === filtro);
+  });
+  renderCiclo();
 }
 
 // === TEMA ===
@@ -164,7 +173,7 @@ async function carregarDadosFrente() {
   renderRevisoes();
 }
 
-// === BANCO DE MATÉRIAS, FILTRO DINÂMICO & PLANO DO DIA (PARETO) ===
+// === BANCO DE MATÉRIAS, FILTRO DINÂMICO & PLANO DO DIA (AUTOMÁTICO DO CICLO) ===
 function toggleFormMateria() {
   const wrap = document.getElementById('wrap-form-materia');
   wrap.classList.toggle('hidden');
@@ -183,12 +192,14 @@ function toggleSelecionadoHoje(id, checked) {
   if (checked) selecionadosHoje.add(id);
   else selecionadosHoje.delete(id);
   renderPlanoDia();
+  renderCiclo();
 }
 
 function limparPlanoDia() {
   selecionadosHoje.clear();
   renderMateriasTabela();
   renderPlanoDia();
+  renderCiclo();
 }
 
 function pesoDaMateria(m) {
@@ -196,6 +207,49 @@ function pesoDaMateria(m) {
   if (freq > 0) return freq;
   const mapa = { 'Altíssima': 4, 'Alta': 3, 'Média': 2, 'Baixa': 1 };
   return mapa[m.cobranca] || 1;
+}
+
+function getTempoAutomaticoDoPlano(escolhidas) {
+  const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
+  const minPorItem = calcularMinutosCiclo(cicloItens);
+  const hojeStr = toISODate(new Date());
+
+  const itensHoje = cicloItens.filter(i => getDataDoDiaCiclo(i.dia_semana) === hojeStr);
+  const totalHojeMin = itensHoje.reduce((s, i) => s + (minPorItem[i.id] || 0), 0);
+
+  const assuntosEscolhidos = new Set(escolhidas.map(m => m.assunto.toLowerCase()));
+  const somaDosAssuntosNoCiclo = itensHoje
+    .filter(i => assuntosEscolhidos.has(getAssuntoDoItemCiclo(i, matMap).toLowerCase()))
+    .reduce((s, i) => s + (minPorItem[i.id] || 0), 0);
+
+  if (somaDosAssuntosNoCiclo > 0) return somaDosAssuntosNoCiclo;
+  if (totalHojeMin > 0) return totalHojeMin;
+  return 60;
+}
+
+function calcularDistribuicaoPlanoDia() {
+  const escolhidas = materias.filter(m => selecionadosHoje.has(m.id));
+  if (!escolhidas.length) return { tempoTotal: 0, itens: [] };
+
+  const tempoTotal = getTempoAutomaticoDoPlano(escolhidas);
+  const regra = (document.getElementById('ciclo-regra')?.value) || 'igual';
+
+  if (regra === 'igual') {
+    const minCada = Math.round(tempoTotal / escolhidas.length);
+    return {
+      tempoTotal,
+      itens: escolhidas.map(m => ({ ...m, minPlano: minCada }))
+    };
+  }
+
+  const somaPesos = escolhidas.reduce((s, m) => s + pesoDaMateria(m), 0) || 1;
+  return {
+    tempoTotal,
+    itens: escolhidas.map(m => ({
+      ...m,
+      minPlano: Math.round((pesoDaMateria(m) / somaPesos) * tempoTotal)
+    }))
+  };
 }
 
 function renderPlanoDia() {
@@ -207,23 +261,21 @@ function renderPlanoDia() {
   }
   box.classList.remove('hidden');
 
-  const tempoTotal = Math.max(10, Number(document.getElementById('plano-dia-minutos')?.value) || 60);
-  const escolhidas = materias.filter(m => selecionadosHoje.has(m.id));
-  const somaPesos = escolhidas.reduce((s, m) => s + pesoDaMateria(m), 0) || 1;
+  const { tempoTotal, itens } = calcularDistribuicaoPlanoDia();
+  const regraLabel = ((document.getElementById('ciclo-regra')?.value) || 'igual') === 'igual'
+    ? 'divisão igual'
+    : 'por peso (Pareto)';
 
   document.getElementById('plano-dia-resumo').textContent =
-    `${escolhidas.length} tópico(s) • ${tempoTotal} min distribuídos por peso`;
+    `${itens.length} tópico(s) • ${tempoTotal} min do ciclo (${regraLabel})`;
 
-  document.getElementById('plano-dia-lista').innerHTML = escolhidas.map(m => {
-    const min = Math.round((pesoDaMateria(m) / somaPesos) * tempoTotal);
-    return `
-      <div class="plano-chip">
-        <span>${m.assunto} — ${m.topico}</span>
-        <strong>${min} min</strong>
-        <button type="button" class="btn-danger" style="padding:1px 6px; font-size:0.72rem;" onclick="toggleSelecionadoHoje('${m.id}', false); renderMateriasTabela();">×</button>
-      </div>
-    `;
-  }).join('');
+  document.getElementById('plano-dia-lista').innerHTML = itens.map(m => `
+    <div class="plano-chip">
+      <span>${m.assunto} — ${m.topico}</span>
+      <strong>${m.minPlano} min</strong>
+      <button type="button" class="btn-danger" style="padding:1px 6px; font-size:0.72rem;" onclick="toggleSelecionadoHoje('${m.id}', false); renderMateriasTabela();">×</button>
+    </div>
+  `).join('');
 }
 
 function renderMaterias() {
@@ -310,7 +362,7 @@ async function adicionarMateria(e) {
 }
 
 async function toggleConcluido(id, concluido) { await db.from('materias').update({ concluido }).eq('id', id); carregarDadosFrente(); }
-async function atualizarFrequencia(id, frequencia) { await db.from('materias').update({ frequencia: Number(frequencia) }).eq('id', id); renderPlanoDia(); }
+async function atualizarFrequencia(id, frequencia) { await db.from('materias').update({ frequencia: Number(frequencia) }).eq('id', id); renderPlanoDia(); renderCiclo(); }
 async function atualizarTipoRevisao(id, tipo_revisao) { await db.from('materias').update({ tipo_revisao }).eq('id', id); renderRevisoes(); }
 async function excluirMateria(id) { if (confirm('Excluir este tópico?')) { await db.from('materias').delete().eq('id', id); carregarDadosFrente(); } }
 
@@ -507,7 +559,6 @@ function renderCiclo() {
   const minPorItem = calcularMinutosCiclo(cicloItens);
   const hojeStr = toISODate(new Date());
 
-  // Soma minutos estudados por (data + assunto)
   const minFeitosPorDataAssunto = {};
   sessoes.forEach(s => {
     const ass = matMap[s.materia_id]?.assunto?.toLowerCase();
@@ -588,14 +639,22 @@ function renderCiclo() {
 
   const atrasados = enriquecidos.filter(i => i.dataDia < hojeStr && !i.concluido);
   const doDia = enriquecidos.filter(i => i.dataDia === hojeStr);
+  const futuros = enriquecidos.filter(i => i.dataDia > hojeStr);
   const metaHojeMin = doDia.reduce((s, i) => s + i.metaMin, 0);
   document.getElementById('missao-hoje-meta').textContent = `Meta do dia: ${fmtMin(metaHojeMin)}`;
 
-  const renderLinhaMissao = (item, tagAtrasado) => {
-    const statusClass = item.concluido ? 'feito' : (tagAtrasado ? 'atrasado' : (item.feitoMin > 0 ? 'parcial' : ''));
+  const countAtr = document.getElementById('count-atrasados');
+  if (countAtr) countAtr.textContent = atrasados.length ? `(${atrasados.length})` : '';
+
+  const renderLinhaMissao = (item, tagTipo) => {
+    const statusClass = item.concluido ? 'feito' : (tagTipo === 'atrasado' ? 'atrasado' : (item.feitoMin > 0 ? 'parcial' : ''));
     const badge = item.concluido
       ? '<span style="color:var(--success); font-weight:700;">✓ CONCLUÍDO</span>'
-      : (tagAtrasado ? `<span style="color:var(--warning); font-weight:700;">⚠ ATRASADO (${fmtDataBR(item.dataDia)})</span>` : '<span style="color:var(--primary); font-weight:700;">○ PENDENTE</span>');
+      : (tagTipo === 'atrasado'
+          ? `<span style="color:var(--warning); font-weight:700;">⚠ ATRASADO (${fmtDataBR(item.dataDia)})</span>`
+          : (tagTipo === 'futuro'
+              ? `<span style="color:var(--muted); font-weight:700;">🗓 FUTURO (${DIAS_SEMANA[item.dia_semana].slice(0,3)} ${fmtDataBR(item.dataDia)})</span>`
+              : '<span style="color:var(--primary); font-weight:700;">○ HOJE</span>'));
     const temNoBanco = assuntosUnicos.some(a => a.toLowerCase() === item.assunto.toLowerCase());
 
     return `
@@ -611,17 +670,56 @@ function renderCiclo() {
   };
 
   let htmlMissao = '';
-  if (atrasados.length) {
-    htmlMissao += `<div style="margin-bottom:8px;"><small style="font-weight:700; color:var(--warning);">PENDENTES DE DIAS ANTERIORES</small></div>` +
-      atrasados.map(i => renderLinhaMissao(i, true)).join('');
+  if (filtroMissao === 'hoje') {
+    htmlMissao = doDia.length
+      ? doDia.map(i => renderLinhaMissao(i, 'hoje')).join('')
+      : '<p style="margin:0; color:var(--muted); font-size:0.9rem;">Nenhuma matéria agendada para hoje.</p>';
+  } else if (filtroMissao === 'atrasados') {
+    htmlMissao = atrasados.length
+      ? atrasados.map(i => renderLinhaMissao(i, 'atrasado')).join('')
+      : '<p style="margin:0; color:var(--success); font-size:0.9rem;">✓ Nenhum item atrasado neste ciclo!</p>';
+  } else {
+    if (atrasados.length) {
+      htmlMissao += `<div style="margin-bottom:6px;"><small style="font-weight:700; color:var(--warning);">ATRASADOS</small></div>` +
+        atrasados.map(i => renderLinhaMissao(i, 'atrasado')).join('');
+    }
+    if (doDia.length) {
+      htmlMissao += `<div style="margin:8px 0 6px;"><small style="font-weight:700; color:var(--primary);">HOJE (${DIAS_SEMANA[hojeDiaSem].toUpperCase()})</small></div>` +
+        doDia.map(i => renderLinhaMissao(i, 'hoje')).join('');
+    }
+    if (futuros.length) {
+      htmlMissao += `<div style="margin:8px 0 6px;"><small style="font-weight:700; color:var(--muted);">PRÓXIMOS DIAS</small></div>` +
+        futuros.map(i => renderLinhaMissao(i, 'futuro')).join('');
+    }
+    if (!htmlMissao) {
+      htmlMissao = '<p style="margin:0; color:var(--muted); font-size:0.9rem;">Nenhum bloco cadastrado no ciclo semanal.</p>';
+    }
   }
-  if (doDia.length) {
-    htmlMissao += `<div style="margin:8px 0 6px;"><small style="font-weight:700; color:var(--muted);">DO DIA (${DIAS_SEMANA[hojeDiaSem].toUpperCase()})</small></div>` +
-      doDia.map(i => renderLinhaMissao(i, false)).join('');
+
+  // Espelha o Plano do Dia (tópicos marcados em Hoje) no Dashboard
+  const plano = calcularDistribuicaoPlanoDia();
+  if (plano.itens.length && (filtroMissao === 'hoje' || filtroMissao === 'todos')) {
+    htmlMissao += `
+      <div class="plano-dia-box" style="margin-top:12px; margin-bottom:0;">
+        <div class="plano-dia-header">
+          <div>
+            <strong>🎯 Meu Plano de Hoje</strong>
+            <small style="color:var(--muted); margin-left:6px;">${plano.itens.length} tópico(s) • ${plano.tempoTotal} min do ciclo</small>
+          </div>
+          <button type="button" class="btn btn-ghost" style="padding:4px 10px; font-size:0.78rem;" onclick="limparPlanoDia()">Limpar</button>
+        </div>
+        <div class="plano-dia-lista">
+          ${plano.itens.map(m => `
+            <div class="plano-chip">
+              <span>${m.assunto} — ${m.topico}</span>
+              <strong>${m.minPlano} min</strong>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `;
   }
-  if (!atrasados.length && !doDia.length) {
-    htmlMissao = '<p style="margin:0; color:var(--muted); font-size:0.9rem;">Nenhuma matéria agendada para hoje e nenhum atraso. Monte seu ciclo na aba <strong>Ciclo Semanal</strong>!</p>';
-  }
+
   document.getElementById('missao-hoje-lista').innerHTML = htmlMissao;
 }
 
