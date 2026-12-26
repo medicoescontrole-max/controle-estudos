@@ -402,3 +402,30 @@ th { color: var(--muted); font-weight: 600; background: var(--surface-2); }
 }
 .modal-box form { display: flex; flex-direction: column; gap: 10px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+/* Filtro dinâmico da Missão de Hoje */
+.missao-filtros {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--surface-2);
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.btn-filtro-missao {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+.btn-filtro-missao:hover { color: var(--text); }
+.btn-filtro-missao.active {
+  background: var(--primary);
+  color: #fff;
+}
