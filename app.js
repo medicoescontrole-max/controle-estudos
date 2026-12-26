@@ -1,0 +1,541 @@
+// === CONFIGURE AQUI COM OS DADOS DO SEU PROJETO SUPABASE ===
+const SUPABASE_URL = 'https://esrvemfipyksqkfhcbgt.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVzcnZlbWZpcHlrc3FrZmhjYmd0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgxMDAwMTcsImV4cCI6MjExMzY3NjAxN30.s8IFZj6DCzMhX2ZL5_9Sfb49G4y4RdA7kULvi1eKdk0';
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+let frenteAtiva = null;
+let materias = [];
+let sessoes = [];
+let editalPesos = [];
+let chartHoras = null;
+let chartDominio = null;
+
+const fmtMin = (m) => `${Math.floor(m / 60)}h ${Math.round(m % 60)}m`;
+
+// === INICIALIZAÇÃO ===
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('sessao-data').valueAsDate = new Date();
+  carregarFrentes();
+});
+
+// === LOBBY / FRENTES ===
+async function carregarFrentes() {
+  const { data } = await db.from('frentes').select('*').order('created_at');
+  const grid = document.getElementById('frentes-grid');
+  grid.innerHTML = (data || []).map(f => `
+    <div class="frente-card" style="border-top-color:${f.cor}" onclick='entrarFrente(${JSON.stringify(f)})'>
+      <h3>${f.nome}</h3>
+      <small>Meta semanal: ${(f.meta_semanal_minutos / 60).toFixed(1)}h</small>
+    </div>
+  `).join('') || '<p style="text-align:center;color:#64748b">Nenhuma frente criada ainda.</p>';
+}
+
+function abrirModalFrente() { document.getElementById('modal-frente').classList.remove('hidden'); }
+function fecharModalFrente() { document.getElementById('modal-frente').classList.add('hidden'); }
+
+async function criarFrente(e) {
+  e.preventDefault();
+  const nome = document.getElementById('nova-frente-nome').value.trim();
+  const horas = Number(document.getElementById('nova-frente-horas').value);
+  const cor = document.getElementById('nova-frente-cor').value;
+  await db.from('frentes').insert([{ nome, meta_semanal_minutos: horas * 60, cor }]);
+  fecharModalFrente();
+  carregarFrentes();
+}
+
+async function entrarFrente(frente) {
+  frenteAtiva = frente;
+  document.getElementById('frente-ativa-titulo').textContent = frente.nome;
+  document.getElementById('lobby-screen').classList.add('hidden');
+  document.getElementById('workspace-screen').classList.remove('hidden');
+  await carregarDadosFrente();
+}
+
+function voltarLobby() {
+  frenteAtiva = null;
+  document.getElementById('workspace-screen').classList.add('hidden');
+  document.getElementById('lobby-screen').classList.remove('hidden');
+}
+
+function trocarAba(tab) {
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tab-content').forEach(s => s.classList.toggle('active', s.id === `tab-${tab}`));
+}
+
+// === CARREGAR DADOS DA FRENTE ===
+async function carregarDadosFrente() {
+  const [resMat, resSes, resEdital] = await Promise.all([
+    db.from('materias').select('*').eq('frente_id', frenteAtiva.id).order('bloco').order('assunto'),
+    db.from('sessoes_estudo').select('*').eq('frente_id', frenteAtiva.id).order('data_estudo', { ascending: false }),
+    db.from('edital_pesos').select('*').eq('frente_id', frenteAtiva.id)
+  ]);
+  materias = resMat.data || [];
+  sessoes = resSes.data || [];
+  editalPesos = resEdital.data || [];
+  renderEdital();
+  renderMaterias();
+  renderSessoes();
+  renderDashboard();
+  renderRevisoes();
+}
+
+// === MATÉRIAS & EXCEL ===
+function renderMaterias() {
+  const sel = document.getElementById('sessao-materia');
+  sel.innerHTML = materias.map(m => `<option value="${m.id}">[${m.bloco || '-'}] ${m.assunto} — ${m.topico}</option>`).join('');
+
+  document.getElementById('tabela-materias').innerHTML = materias.map(m => `
+    <tr>
+      <td><input type="checkbox" ${m.concluido ? 'checked' : ''} onchange="toggleConcluido('${m.id}', this.checked)" /></td>
+      <td>${m.bloco || ''}</td>
+      <td>${m.assunto}</td>
+      <td>${m.topico}</td>
+      <td>${m.subtopico || ''}</td>
+      <td>${m.cobranca || ''}</td>
+      <td><input type="number" step="0.01" min="0" max="100" value="${m.frequencia ?? 0}" style="width:68px" onchange="atualizarFrequencia('${m.id}', this.value)" />%</td>
+      <td>
+        <select onchange="atualizarTipoRevisao('${m.id}', this.value)">
+          <option ${m.tipo_revisao==='Semanal'?'selected':''}>Semanal</option>
+          <option ${m.tipo_revisao==='Mensal'?'selected':''}>Mensal</option>
+          <option ${m.tipo_revisao==='Nenhuma'?'selected':''}>Nenhuma</option>
+        </select>
+      </td>
+      <td><button class="btn-danger" onclick="excluirMateria('${m.id}')">×</button></td>
+    </tr>
+  `).join('');
+}
+
+async function adicionarMateria(e) {
+  e.preventDefault();
+  await db.from('materias').insert([{
+    frente_id: frenteAtiva.id,
+    bloco: document.getElementById('mat-bloco').value.trim(),
+    assunto: document.getElementById('mat-assunto').value.trim(),
+    topico: document.getElementById('mat-topico').value.trim(),
+    subtopico: document.getElementById('mat-subtopico').value.trim(),
+    cobranca: document.getElementById('mat-cobranca').value,
+    frequencia: Number(document.getElementById('mat-frequencia').value) || 0
+  }]);
+  e.target.reset();
+  carregarDadosFrente();
+}
+
+async function toggleConcluido(id, concluido) { await db.from('materias').update({ concluido }).eq('id', id); carregarDadosFrente(); }
+async function atualizarFrequencia(id, frequencia) { await db.from('materias').update({ frequencia: Number(frequencia) }).eq('id', id); }
+async function atualizarTipoRevisao(id, tipo_revisao) { await db.from('materias').update({ tipo_revisao }).eq('id', id); renderRevisoes(); }
+async function excluirMateria(id) { if (confirm('Excluir este tópico?')) { await db.from('materias').delete().eq('id', id); carregarDadosFrente(); } }
+
+function baixarModeloExcel() {
+  const ws = XLSX.utils.json_to_sheet([{
+    Bloco: 'B1', Assunto: 'Português', Tópico: 'Interpretação de Textos',
+    Subtópico: 'Compreensão', Cobrança: '', 'Frequência (%)': 31.50
+  }]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Materias');
+  XLSX.writeFile(wb, 'modelo_materias.xlsx');
+}
+
+function calcularCobrancaAuto(frequencia) {
+  if (frequencia >= 10) return 'Altíssima';
+  if (frequencia >= 5) return 'Alta';
+  if (frequencia >= 2) return 'Média';
+  return 'Baixa';
+}
+
+function importarExcel(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async (evt) => {
+    const wb = XLSX.read(evt.target.result, { type: 'binary' });
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+
+    const payload = rows.map(r => {
+      const rawFreq = r['Frequência (%)'] ?? r.Frequencia ?? r.frequencia ?? 0;
+      const freq = Number(String(rawFreq).replace('%', '').replace(',', '.')) || 0;
+      const cobrancaManual = String(r.Cobrança || r.Cobranca || r.cobranca || '').trim();
+      return {
+        frente_id: frenteAtiva.id,
+        bloco: String(r.Bloco || r.bloco || ''),
+        assunto: String(r.Assunto || r.assunto || '').trim(),
+        topico: String(r.Tópico || r.Topico || r.topico || '').trim(),
+        subtopico: String(r.Subtópico || r.Subtopico || r.subtopico || '').trim(),
+        cobranca: cobrancaManual || (freq > 0 ? calcularCobrancaAuto(freq) : 'Média'),
+        frequencia: freq
+      };
+    }).filter(r => r.assunto && r.topico);
+
+    if (payload.length && confirm(`Importar ${payload.length} tópicos para "${frenteAtiva.nome}"?`)) {
+      await db.from('materias').insert(payload);
+      carregarDadosFrente();
+    }
+    e.target.value = '';
+  };
+  reader.readAsBinaryString(file);
+}
+
+// === ESTRUTURA DA PROVA (PARETO 80/20) ===
+async function salvarEditalPeso(e) {
+  e.preventDefault();
+  const assunto = document.getElementById('edital-assunto').value.trim();
+  const questoes_prova = Number(document.getElementById('edital-questoes').value) || 0;
+  const valor_questao = Number(document.getElementById('edital-valor').value) || 1;
+  const pontos_prova = +(questoes_prova * valor_questao).toFixed(2);
+
+  const { error } = await db.from('edital_pesos').upsert(
+    { frente_id: frenteAtiva.id, assunto, questoes_prova, valor_questao, pontos_prova },
+    { onConflict: 'frente_id,assunto' }
+  );
+
+  if (error) {
+    alert('Erro ao salvar: ' + error.message);
+    console.error(error);
+    return;
+  }
+
+  e.target.reset();
+  carregarDadosFrente();
+}
+
+async function excluirEditalPeso(id) {
+  if (confirm('Remover esta matéria da estrutura da prova?')) {
+    await db.from('edital_pesos').delete().eq('id', id);
+    carregarDadosFrente();
+  }
+}
+
+function renderEdital() {
+  // Preenche o dropdown com os Assuntos únicos do Banco de Matérias
+  const assuntosUnicos = [...new Set(materias.map(m => m.assunto.trim()).filter(Boolean))].sort();
+  const selEdital = document.getElementById('edital-assunto');
+  const valorAtual = selEdital.value;
+  selEdital.innerHTML = `<option value="">Selecione a matéria...</option>` +
+    assuntosUnicos.map(a => `<option value="${a}" ${a === valorAtual ? 'selected' : ''}>${a}</option>`).join('');
+
+  const ordenados = [...editalPesos].sort((a, b) => b.pontos_prova - a.pontos_prova);
+  const totalPontos = ordenados.reduce((s, i) => s + Number(i.pontos_prova), 0) || 1;
+  const metaSemMin = frenteAtiva.meta_semanal_minutos || 840;
+  let acumulado = 0;
+
+  document.getElementById('tabela-edital').innerHTML = ordenados.map(item => {
+    const pct = (Number(item.pontos_prova) / totalPontos) * 100;
+    const isPareto = acumulado < 80;
+    acumulado += pct;
+    const metaMatMin = (pct / 100) * metaSemMin;
+    return `<tr>
+      <td><strong>${item.assunto}</strong></td>
+      <td>${item.questoes_prova}</td>
+      <td>${item.valor_questao ?? 1}</td>
+      <td>${Number(item.pontos_prova).toFixed(1)}</td>
+      <td><strong>${pct.toFixed(1)}%</strong></td>
+      <td>${acumulado.toFixed(1)}%</td>
+      <td>${isPareto ? '🔥 PARETO 80/20' : 'Secundária'}</td>
+      <td>${fmtMin(metaMatMin)}</td>
+      <td><button class="btn-danger" onclick="excluirEditalPeso('${item.id}')">×</button></td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="9" style="color:#64748b">Nenhuma matéria cadastrada na estrutura da prova.</td></tr>';
+}
+
+// === SESSÕES ===
+async function salvarSessao(e) {
+  e.preventDefault();
+  const payload = {
+    frente_id: frenteAtiva.id,
+    materia_id: document.getElementById('sessao-materia').value,
+    data_estudo: document.getElementById('sessao-data').value,
+    tipo: document.getElementById('sessao-tipo').value,
+    minutos_aplicados: Number(document.getElementById('sessao-minutos').value),
+    questoes_resolvidas: Number(document.getElementById('sessao-resolvidas').value) || 0,
+    questoes_corretas: Number(document.getElementById('sessao-corretas').value) || 0,
+    observacao: document.getElementById('sessao-obs').value.trim()
+  };
+  await db.from('sessoes_estudo').insert([payload]);
+  e.target.reset();
+  document.getElementById('sessao-data').valueAsDate = new Date();
+  carregarDadosFrente();
+}
+
+function renderSessoes() {
+  const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
+  document.getElementById('tabela-sessoes').innerHTML = sessoes.slice(0, 30).map(s => {
+    const m = matMap[s.materia_id];
+    const pct = s.questoes_resolvidas > 0 ? Math.round((s.questoes_corretas / s.questoes_resolvidas) * 100) + '%' : '-';
+    return `<tr>
+      <td>${s.data_estudo}</td>
+      <td>${m ? `${m.assunto} — ${m.topico}` : '-'}</td>
+      <td>${s.tipo}</td>
+      <td>${fmtMin(s.minutos_aplicados)}</td>
+      <td>${s.questoes_corretas}/${s.questoes_resolvidas}</td>
+      <td>${pct}</td>
+    </tr>`;
+  }).join('');
+}
+
+// === DASHBOARD & GRÁFICOS ===
+function renderDashboard() {
+  const totalMin = sessoes.reduce((a, s) => a + s.minutos_aplicados, 0);
+  const diasUnicos = new Set(sessoes.map(s => s.data_estudo)).size;
+  const mediaDia = diasUnicos ? totalMin / diasUnicos : 0;
+  const concluidos = materias.filter(m => m.concluido).length;
+  const pctEdital = materias.length ? Math.round((concluidos / materias.length) * 100) : 0;
+  const totalQ = sessoes.reduce((a, s) => a + s.questoes_resolvidas, 0);
+  const totalC = sessoes.reduce((a, s) => a + s.questoes_corretas, 0);
+  const pctAcerto = totalQ ? Math.round((totalC / totalQ) * 100) : 0;
+
+  const hojeStr = new Date().toISOString().slice(0, 10);
+  const minHoje = sessoes.filter(s => s.data_estudo === hojeStr).reduce((a, s) => a + s.minutos_aplicados, 0);
+
+  const agora = new Date();
+  const diaSem = agora.getDay() || 7;
+  const inicioSem = new Date(agora); inicioSem.setDate(agora.getDate() - diaSem + 1);
+  const inicioSemStr = inicioSem.toISOString().slice(0, 10);
+  const minSemana = sessoes.filter(s => s.data_estudo >= inicioSemStr).reduce((a, s) => a + s.minutos_aplicados, 0);
+  const metaSem = frenteAtiva.meta_semanal_minutos || 840;
+  const faltante = Math.max(0, metaSem - minSemana);
+  const diasRestantes = Math.max(1, 7 - diaSem + 1);
+
+  document.getElementById('kpi-media').textContent = fmtMin(mediaDia);
+  document.getElementById('kpi-dias').textContent = diasUnicos;
+  document.getElementById('kpi-edital').textContent = `${pctEdital}%`;
+  document.getElementById('kpi-edital-sub').textContent = `${concluidos}/${materias.length} tópicos`;
+  document.getElementById('kpi-questoes').textContent = totalQ;
+  document.getElementById('kpi-acerto').textContent = `${pctAcerto}% acerto`;
+  document.getElementById('kpi-hoje').textContent = fmtMin(minHoje);
+  document.getElementById('kpi-semana').textContent = `${(minSemana / 60).toFixed(1)}h / ${(metaSem / 60).toFixed(0)}h`;
+  document.getElementById('kpi-ritmo').textContent = faltante > 0 ? `Ritmo: ${Math.ceil(faltante / diasRestantes)}m/dia` : 'Meta batida!';
+
+  // Agrupamento por Assunto
+  const porAssunto = {};
+  materias.forEach(m => {
+    if (!porAssunto[m.assunto]) porAssunto[m.assunto] = { min: 0, q: 0, c: 0 };
+  });
+  const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
+  sessoes.forEach(s => {
+    const m = matMap[s.materia_id];
+    if (m && porAssunto[m.assunto]) {
+      porAssunto[m.assunto].min += s.minutos_aplicados;
+      porAssunto[m.assunto].q += s.questoes_resolvidas;
+      porAssunto[m.assunto].c += s.questoes_corretas;
+    }
+  });
+
+  const labels = Object.keys(porAssunto);
+  const horasData = labels.map(l => +(porAssunto[l].min / 60).toFixed(2));
+  const editalMap = Object.fromEntries(editalPesos.map(e => [e.assunto.toLowerCase(), Number(e.pontos_prova)]));
+  const totalPontosProva = editalPesos.reduce((s, e) => s + Number(e.pontos_prova), 0) || 1;
+  const cobrancaPct = labels.map(l => +(((editalMap[l.toLowerCase()] || 0) / totalPontosProva) * 100).toFixed(1));
+  const dominioPct = labels.map((l, i) => {
+    const taxaAcerto = porAssunto[l].q ? (porAssunto[l].c / porAssunto[l].q) : 0;
+    return +(cobrancaPct[i] * taxaAcerto).toFixed(1);
+  });
+
+  const metaSemHoras = metaSem / 60;
+  const metaHorasData = labels.map((l, i) => +((cobrancaPct[i] / 100) * metaSemHoras).toFixed(2));
+
+  if (chartHoras) chartHoras.destroy();
+  chartHoras = new Chart(document.getElementById('chart-horas'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Meta Proporcional (h)', data: metaHorasData, backgroundColor: '#94a3b8' },
+        { label: 'Horas Aplicadas (h)', data: horasData, backgroundColor: '#2563eb' }
+      ]
+    },
+    options: { responsive: true, scales: { y: { beginAtZero: true } } }
+  });
+
+  if (chartDominio) chartDominio.destroy();
+  chartDominio = new Chart(document.getElementById('chart-dominio'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Peso na Prova (%)', data: cobrancaPct, backgroundColor: '#94a3b8' },
+        { label: 'Meu Nível de Acerto (%)', data: dominioPct, backgroundColor: '#16a34a' }
+      ]
+    },
+    options: { responsive: true, scales: { y: { beginAtZero: true } } }
+  });
+}
+
+// === REVISÕES ===
+function calcularRevisoes() {
+  const hoje = new Date();
+  const minAcerto = frenteAtiva.meta_acerto_minimo || 70;
+  return materias.map(m => {
+    const ses = sessoes.filter(s => s.materia_id === m.id);
+    const totalQ = ses.reduce((a, s) => a + s.questoes_resolvidas, 0);
+    const totalC = ses.reduce((a, s) => a + s.questoes_corretas, 0);
+    const acerto = totalQ ? Math.round((totalC / totalQ) * 100) : null;
+    const ultimaData = ses.length ? new Date(ses[0].data_estudo) : null;
+    const dias = ultimaData ? Math.floor((hoje - ultimaData) / 86400000) : null;
+
+    let motivo = null;
+    if (acerto !== null && acerto < minAcerto) motivo = 'critica';
+    else if (m.tipo_revisao === 'Semanal' && (dias === null || dias >= 7)) motivo = 'semanal';
+    else if (m.tipo_revisao === 'Mensal' && dias !== null && dias >= 30) motivo = 'mensal';
+
+    return { ...m, acerto, dias, motivo };
+  }).filter(r => r.motivo);
+}
+
+function renderRevisoes() {
+  const lista = calcularRevisoes();
+  const badge = document.getElementById('badge-revisao');
+  badge.textContent = lista.length;
+  badge.classList.toggle('hidden', lista.length === 0);
+
+  const filtro = document.getElementById('filtro-revisao').value;
+  const filtrada = filtro === 'todas' ? lista : lista.filter(r => r.motivo === filtro);
+  document.getElementById('tabela-revisoes').innerHTML = filtrada.map(r => `
+    <tr>
+      <td>${r.bloco || '-'}</td>
+      <td>${r.assunto}</td>
+      <td>${r.topico}</td>
+      <td>${r.motivo.toUpperCase()}</td>
+      <td>${r.acerto !== null ? r.acerto + '%' : '-'}</td>
+      <td>${r.dias !== null ? r.dias + ' dias' : 'Nunca estudado'}</td>
+    </tr>
+  `).join('');
+}
+
+function exportarRelatorioRevisao() {
+  const rows = calcularRevisoes().map(r => ({
+    Bloco: r.bloco || '', Assunto: r.assunto, Tópico: r.topico,
+    Tipo_Revisao: r.motivo.toUpperCase(), Acerto: r.acerto !== null ? r.acerto + '%' : '-',
+    Dias_Sem_Estudo: r.dias !== null ? r.dias : 'Nunca'
+  }));
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Revisoes');
+  XLSX.writeFile(wb, `revisoes_${frenteAtiva.nome}.xlsx`);
+}
+
+// === CONFIGURAR FRENTE & EXCLUSÃO SEGURA ===
+function abrirModalConfig() {
+  if (!frenteAtiva) return;
+  document.getElementById('cfg-nome').value = frenteAtiva.nome;
+  document.getElementById('cfg-horas').value = +(frenteAtiva.meta_semanal_minutos / 60).toFixed(1);
+  document.getElementById('cfg-cor').value = frenteAtiva.cor || '#2563eb';
+  document.getElementById('modal-config').classList.remove('hidden');
+}
+
+function fecharModalConfig() {
+  document.getElementById('modal-config').classList.add('hidden');
+}
+
+async function salvarConfigFrente(e) {
+  e.preventDefault();
+  const nome = document.getElementById('cfg-nome').value.trim();
+  const horas = Number(document.getElementById('cfg-horas').value);
+  const cor = document.getElementById('cfg-cor').value;
+  const meta_semanal_minutos = Math.round(horas * 60);
+
+  const { error } = await db.from('frentes')
+    .update({ nome, meta_semanal_minutos, cor })
+    .eq('id', frenteAtiva.id);
+
+  if (error) {
+    alert('Erro ao salvar configurações: ' + error.message);
+    return;
+  }
+
+  frenteAtiva.nome = nome;
+  frenteAtiva.meta_semanal_minutos = meta_semanal_minutos;
+  frenteAtiva.cor = cor;
+  document.getElementById('frente-ativa-titulo').textContent = nome;
+
+  fecharModalConfig();
+  carregarFrentes();
+  renderEdital();
+  renderDashboard();
+}
+
+function exportarBackupCompletoFrente() {
+  const wb = XLSX.utils.book_new();
+
+  // Aba 1: Dados da Frente
+  const wsFrente = XLSX.utils.json_to_sheet([{
+    ID: frenteAtiva.id,
+    Nome: frenteAtiva.nome,
+    Meta_Semanal_Horas: +(frenteAtiva.meta_semanal_minutos / 60).toFixed(2),
+    Cor: frenteAtiva.cor,
+    Exportado_Em: new Date().toLocaleString('pt-BR')
+  }]);
+  XLSX.utils.book_append_sheet(wb, wsFrente, 'Frente');
+
+  // Aba 2: Banco de Matérias
+  const wsMat = XLSX.utils.json_to_sheet(materias.map(m => ({
+    Bloco: m.bloco || '',
+    Assunto: m.assunto,
+    Tópico: m.topico,
+    Subtópico: m.subtopico || '',
+    Concluído: m.concluido ? 'Sim' : 'Não',
+    Cobrança: m.cobranca || '',
+    'Frequência (%)': m.frequencia ?? 0,
+    Revisão: m.tipo_revisao || 'Nenhuma'
+  })));
+  XLSX.utils.book_append_sheet(wb, wsMat, 'Materias');
+
+  // Aba 3: Sessões de Estudo
+  const matMap = Object.fromEntries(materias.map(m => [m.id, `${m.assunto} — ${m.topico}`]));
+  const wsSes = XLSX.utils.json_to_sheet(sessoes.map(s => ({
+    Data: s.data_estudo,
+    Matéria_Tópico: matMap[s.materia_id] || s.materia_id,
+    Tipo: s.tipo,
+    Minutos: s.minutos_aplicados,
+    Questões_Resolvidas: s.questoes_resolvidas,
+    Questões_Corretas: s.questoes_corretas,
+    Observação: s.observacao || ''
+  })));
+  XLSX.utils.book_append_sheet(wb, wsSes, 'Sessoes_Estudo');
+
+  // Aba 4: Estrutura da Prova (Pareto)
+  const wsEdital = XLSX.utils.json_to_sheet(editalPesos.map(e => ({
+    Matéria: e.assunto,
+    Questões_Prova: e.questoes_prova,
+    Valor_Questão: e.valor_questao ?? 1,
+    Pontos: e.pontos_prova
+  })));
+  XLSX.utils.book_append_sheet(wb, wsEdital, 'Estrutura_Prova');
+
+  const nomeArquivo = `BACKUP_${frenteAtiva.nome.replace(/[^a-zA-Z0-9_-]/g, '_')}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  XLSX.writeFile(wb, nomeArquivo);
+}
+
+async function exportarEExcluirFrente() {
+  // 1. Baixa o backup completo antes de qualquer confirmação destrutiva
+  exportarBackupCompletoFrente();
+
+  // 2. Confirmação dupla com aviso claro do impacto
+  const confirmacao = prompt(
+    `O backup completo em Excel (.xlsx) foi baixado!\n\n` +
+    `ATENÇÃO: Excluir a frente "${frenteAtiva.nome}" apagará PERMANENTEMENTE:\n` +
+    `• ${materias.length} tópicos do Banco de Matérias\n` +
+    `• ${sessoes.length} sessões de estudo e histórico de questões\n` +
+    `• ${editalPesos.length} registros da Estrutura da Prova (Pareto)\n\n` +
+    `Para confirmar a exclusão definitiva, digite exatamente o nome da frente:\n${frenteAtiva.nome}`
+  );
+
+  if (confirmacao === null || confirmacao.trim() !== frenteAtiva.nome) {
+    alert('Exclusão cancelada. O backup foi salvo e nenhum dado foi apagado.');
+    return;
+  }
+
+  // 3. Remove registros dependentes e a frente no Supabase
+  await db.from('sessoes_estudo').delete().eq('frente_id', frenteAtiva.id);
+  await db.from('edital_pesos').delete().eq('frente_id', frenteAtiva.id);
+  await db.from('materias').delete().eq('frente_id', frenteAtiva.id);
+  const { error } = await db.from('frentes').delete().eq('id', frenteAtiva.id);
+
+  if (error) {
+    alert('Erro ao excluir frente: ' + error.message);
+    return;
+  }
+
+  alert(`A frente "${frenteAtiva.nome}" foi excluída com sucesso.`);
+  fecharModalConfig();
+  voltarLobby();
+  carregarFrentes();
+}
