@@ -5,15 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Controle de Estudos</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- Supabase JS -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <!-- Chart.js para os Gráficos -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <!-- SheetJS para Importar/Exportar Excel -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
-  <!-- LOBBY DE FRENTES (TELA INICIAL) -->
+  <!-- LOBBY DE FRENTES -->
   <div id="lobby-screen" class="screen">
     <header class="lobby-header">
       <h1>📚 Controle de Estudos</h1>
@@ -23,7 +20,7 @@
     <button class="btn btn-primary" onclick="abrirModalFrente()">+ Nova Frente</button>
   </div>
 
-  <!-- WORKSPACE DA FRENTE SELECIONADA -->
+  <!-- WORKSPACE -->
   <div id="workspace-screen" class="screen hidden">
     <header class="topbar">
       <div class="topbar-left">
@@ -76,7 +73,7 @@
         </div>
       </section>
 
-      <!-- ABA 2: CICLO DE ESTUDOS SEMANAL (POR ASSUNTO) -->
+      <!-- ABA 2: CICLO SEMANAL COM DATAS + ASSUNTO LIVRE -->
       <section id="tab-ciclo" class="tab-content">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -84,16 +81,22 @@
               <h3 style="margin:0;">Ciclo de Estudos Semanal</h3>
               <small id="ciclo-resumo" style="color:var(--muted);"></small>
             </div>
-            <div style="display:flex; align-items:center; gap:8px; font-size:0.9rem;">
-              <span style="color:var(--muted);">Regra de tempo:</span>
-              <select id="ciclo-regra" onchange="renderCiclo()" style="width:auto;">
-                <option value="pareto" selected>Proporcional ao peso (Pareto)</option>
-                <option value="igual">Divisão igual</option>
-              </select>
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:0.86rem;">
+              <label style="flex-direction:row; align-items:center; gap:6px; color:var(--muted);">
+                Início (Seg):
+                <input type="date" id="ciclo-data-inicio" onchange="salvarDataInicioCiclo(this.value)" style="width:auto;" />
+              </label>
+              <label style="flex-direction:row; align-items:center; gap:6px; color:var(--muted);">
+                Regra:
+                <select id="ciclo-regra" onchange="renderCiclo()" style="width:auto;">
+                  <option value="pareto" selected>Pareto (peso)</option>
+                  <option value="igual">Divisão igual</option>
+                </select>
+              </label>
             </div>
           </div>
 
-          <form class="inline-form" onsubmit="salvarItemCiclo(event)" style="grid-template-columns: 1fr 2fr 1fr 90px 50px; margin-top: 14px;">
+          <form class="inline-form" onsubmit="salvarItemCiclo(event)" style="grid-template-columns: 1fr 1.6fr 1.3fr 1fr 80px 46px; margin-top: 14px;">
             <select id="ciclo-dia" required>
               <option value="1">Segunda</option>
               <option value="2">Terça</option>
@@ -103,9 +106,10 @@
               <option value="6">Sábado</option>
               <option value="7">Domingo</option>
             </select>
-            <select id="ciclo-assunto" required>
+            <select id="ciclo-assunto">
               <option value="">Selecione o assunto...</option>
             </select>
+            <input type="text" id="ciclo-assunto-livre" placeholder="Ou livre (Redação, Revisão...)" title="Se preenchido, substitui o assunto selecionado ao lado" />
             <select id="ciclo-tipo">
               <option value="Questões / Ativo">Questões / Ativo</option>
               <option value="Leitura / Passivo">Leitura / Passivo</option>
@@ -113,7 +117,7 @@
               <option value="Revisão">Revisão</option>
               <option value="Treino/Simulação">Treino/Simulação</option>
             </select>
-            <input type="number" id="ciclo-questoes" min="0" value="10" placeholder="Questões" title="Meta de questões" />
+            <input type="number" id="ciclo-questoes" min="0" value="10" placeholder="Qtd" title="Meta de questões" />
             <button type="submit" class="btn btn-primary">+</button>
           </form>
 
@@ -164,22 +168,37 @@
         </div>
       </section>
 
-      <!-- ABA 4: BANCO DE MATÉRIAS (COM FORM RECOLHÍVEL + FILTROS DINÂMICOS) -->
+      <!-- ABA 4: BANCO DE MATÉRIAS -->
       <section id="tab-materias" class="tab-content">
         <div class="card">
           <div class="card-header">
             <h3>Banco de Matérias <small id="materias-contador" style="color:var(--muted); font-weight:400;"></small></h3>
             <div class="actions">
               <button type="button" class="btn btn-primary" onclick="toggleFormMateria()">+ Nova Matéria</button>
-              <button class="btn btn-ghost" onclick="baixarModeloExcel()">Baixar Modelo (.xlsx)</button>
-              <label class="btn btn-ghost file-btn">
-                Subir Excel (.xlsx)
-                <input type="file" id="input-excel" accept=".xlsx,.xls,.csv" onchange="importarExcel(event)" hidden />
-              </label>
+              <div class="dropdown-wrap">
+                <button type="button" class="btn btn-ghost" onclick="toggleMenuExcel(event)" title="Opções de importação e exportação em Excel">
+                  ⇄ Importar / Exportar ▾
+                </button>
+                <div id="menu-excel" class="dropdown-menu hidden">
+                  <button type="button" class="dropdown-item" onclick="baixarModeloExcel(); fecharMenuExcel();" title="Baixa uma planilha modelo vazia no formato certo">
+                    📄 Baixar Modelo (.xlsx)
+                    <small>Estrutura padrão para preenchimento</small>
+                  </button>
+                  <button type="button" class="dropdown-item" onclick="exportarTodasMaterias(); fecharMenuExcel();" title="Exporta todas as matérias atuais desta frente para Excel">
+                    📤 Exportar Matérias (.xlsx)
+                    <small>Baixa todo o banco atualizado</small>
+                  </button>
+                  <label class="dropdown-item" style="cursor:pointer;" title="Atualiza apenas o que mudou (% ou cobrança) e adiciona novos itens sem duplicar">
+                    📥 Importar / Atualizar (.xlsx)
+                    <small>Evita duplicados comparando chaves</small>
+                    <input type="file" id="input-excel" accept=".xlsx,.xls,.csv" onchange="importarExcel(event); fecharMenuExcel();" hidden />
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
 
-          <!-- FORMULÁRIO RECOLHÍVEL -->
+          <!-- FORM RECOLHÍVEL -->
           <div id="wrap-form-materia" class="collapsible-form hidden">
             <form id="form-materia" class="inline-form" style="margin-bottom:0;" onsubmit="adicionarMateria(event)">
               <input type="text" id="mat-bloco" placeholder="Bloco (B1)" />
@@ -195,6 +214,24 @@
               <input type="number" id="mat-frequencia" step="0.01" min="0" max="100" placeholder="% Prova" />
               <button type="submit" class="btn btn-primary">Salvar</button>
             </form>
+          </div>
+
+          <!-- CARD DE ESTUDO DO DIA (DIVISÃO PARETO) -->
+          <div id="plano-dia-box" class="plano-dia-box hidden">
+            <div class="plano-dia-header">
+              <div>
+                <strong>🎯 Plano do Dia (Divisão Pareto)</strong>
+                <small id="plano-dia-resumo" style="color:var(--muted); margin-left:6px;"></small>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <label style="flex-direction:row; align-items:center; gap:6px; color:var(--muted);">
+                  Tempo disponível (min):
+                  <input type="number" id="plano-dia-minutos" min="10" value="60" oninput="renderPlanoDia()" style="width:74px; padding:4px 6px;" />
+                </label>
+                <button type="button" class="btn btn-ghost" style="padding:4px 10px;" onclick="limparPlanoDia()">Limpar</button>
+              </div>
+            </div>
+            <div id="plano-dia-lista" class="plano-dia-lista"></div>
           </div>
 
           <!-- FILTROS DINÂMICOS -->
@@ -221,7 +258,18 @@
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Concluído</th><th>Bloco</th><th>Assunto</th><th>Tópico</th><th>Subtópico</th><th>Cobrança</th><th>% Prova</th><th>Revisão</th><th></th></tr>
+                <tr>
+                  <th title="Marque para adicionar ao Plano do Dia (Pareto)">Hoje</th>
+                  <th>Concluído</th>
+                  <th>Bloco</th>
+                  <th>Assunto</th>
+                  <th>Tópico</th>
+                  <th>Subtópico</th>
+                  <th>Cobrança</th>
+                  <th>% Prova</th>
+                  <th>Revisão</th>
+                  <th></th>
+                </tr>
               </thead>
               <tbody id="tabela-materias"></tbody>
             </table>
@@ -229,7 +277,7 @@
         </div>
       </section>
 
-      <!-- ABA 5: ESTRUTURA DA PROVA / PARETO 80/20 -->
+      <!-- ABA 5: ESTRUTURA DA PROVA / PARETO -->
       <section id="tab-edital" class="tab-content">
         <div class="card">
           <h3>Estrutura da Prova e Pareto 80/20</h3>
@@ -252,7 +300,7 @@
         </div>
       </section>
 
-      <!-- ABA 6: ALERTAS E RELATÓRIO DE REVISÃO -->
+      <!-- ABA 6: REVISÕES -->
       <section id="tab-revisoes" class="tab-content">
         <div class="card">
           <div class="card-header">
@@ -307,14 +355,11 @@
           <button type="submit" class="btn btn-primary">Salvar Alterações</button>
         </div>
       </form>
-
       <hr style="margin: 20px 0; border: 0; border-top: 1px solid var(--border);" />
-
       <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.35); padding: 12px; border-radius: 8px;">
         <h4 style="color: #f87171; margin: 0 0 6px 0;">⚠️ Zona de Perigo: Excluir Frente</h4>
         <p style="font-size: 0.85rem; color: var(--muted); margin: 0 0 10px 0;">
-          <strong>Atenção:</strong> excluir esta frente apaga <strong>permanentemente</strong> do banco de dados todas as <strong>matérias, sessões de estudo, histórico de questões, ciclo semanal e pesos do edital</strong>. Esta ação não pode ser desfeita.<br><br>
-          Para sua segurança, um backup completo em <strong>Excel (.xlsx)</strong> será baixado automaticamente antes da exclusão.
+          <strong>Atenção:</strong> excluir esta frente apaga <strong>permanentemente</strong> do banco de dados todas as <strong>matérias, sessões de estudo, histórico de questões, ciclo semanal e pesos do edital</strong>. Um backup completo em <strong>Excel (.xlsx)</strong> será baixado automaticamente antes da exclusão.
         </p>
         <button type="button" class="btn btn-danger" style="width: 100%;" onclick="exportarEExcluirFrente()">
           Exportar Backup (.xlsx) e Excluir Frente
