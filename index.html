@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Controle de Estudos</title>
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -35,6 +35,7 @@
         <button class="tab active" data-tab="dashboard" onclick="trocarAba('dashboard')">Dashboard</button>
         <button class="tab" data-tab="ciclo" onclick="trocarAba('ciclo')">Ciclo Semanal</button>
         <button class="tab" data-tab="registrar" onclick="trocarAba('registrar')">Registrar Sessão</button>
+        <button class="tab" data-tab="simulados" onclick="trocarAba('simulados')">Simulados</button>
         <button class="tab" data-tab="materias" onclick="trocarAba('materias')">Banco de Matérias</button>
         <button class="tab" data-tab="edital" onclick="trocarAba('edital')">Estrutura da Prova (Pareto)</button>
         <button class="tab" data-tab="revisoes" onclick="trocarAba('revisoes')">Revisões <span id="badge-revisao" class="badge hidden">0</span></button>
@@ -64,6 +65,7 @@
           <div class="kpi-card"><span>Dias Estudados</span><strong id="kpi-dias">0</strong></div>
           <div class="kpi-card"><span>Progresso do Edital</span><strong id="kpi-edital">0%</strong><small id="kpi-edital-sub">0/0 tópicos</small></div>
           <div class="kpi-card"><span>Questões / Acerto</span><strong id="kpi-questoes">0</strong><small id="kpi-acerto">0% acerto</small></div>
+          <div class="kpi-card"><span>Média Simulados</span><strong id="kpi-simulado">-</strong><small id="kpi-simulado-sub">0 simulados</small></div>
           <div class="kpi-card"><span>Hoje</span><strong id="kpi-hoje">0h 0m</strong></div>
           <div class="kpi-card"><span>Meta Semanal</span><strong id="kpi-semana">0h / 14h</strong><small id="kpi-ritmo">Ritmo: 0m/dia</small></div>
         </div>
@@ -80,7 +82,7 @@
         </div>
       </section>
 
-      <!-- ABA 2: CICLO SEMANAL COM DATAS + ASSUNTO LIVRE -->
+      <!-- ABA 2: CICLO SEMANAL -->
       <section id="tab-ciclo" class="tab-content">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -175,7 +177,95 @@
         </div>
       </section>
 
-      <!-- ABA 4: BANCO DE MATÉRIAS -->
+      <!-- ABA 4: SIMULADOS -->
+      <section id="tab-simulados" class="tab-content">
+        <div class="card">
+          <div class="card-header">
+            <h3 style="margin:0;">📝 Simulados</h3>
+            <button type="button" class="btn btn-primary" onclick="toggleFormSimulado()">+ Novo Simulado</button>
+          </div>
+
+          <!-- FORMULÁRIO RECOLHÍVEL DE NOVO SIMULADO -->
+          <div id="wrap-form-simulado" class="collapsible-form hidden">
+            <form onsubmit="salvarSimulado(event)">
+              <div class="form-row" style="grid-template-columns: 2fr 1fr 1fr;">
+                <label>Nome do Simulado <input type="text" id="sim-nome" placeholder="Ex: Simulado 01 - Gran" required /></label>
+                <label>Data <input type="date" id="sim-data" required /></label>
+                <label>Tempo Total (min) <input type="number" id="sim-minutos" min="0" value="0" placeholder="Ex: 300" /></label>
+              </div>
+
+              <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin:10px 0;">
+                <label style="flex-direction:row; align-items:center; gap:6px; color:var(--text); cursor:pointer;">
+                  <input type="checkbox" id="sim-tem-redacao" onchange="document.getElementById('sim-redacao-fields').classList.toggle('hidden', !this.checked)" />
+                  Teve Redação?
+                </label>
+                <div id="sim-redacao-fields" class="hidden" style="display:flex; gap:10px; align-items:center;">
+                  <label style="flex-direction:row; align-items:center; gap:6px;">
+                    Nota: <input type="number" step="0.1" min="0" id="sim-nota-redacao" value="0" style="width:90px;" />
+                  </label>
+                  <label style="flex-direction:row; align-items:center; gap:6px;">
+                    Máx: <input type="number" step="0.1" min="1" id="sim-nota-redacao-max" value="100" style="width:90px;" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="table-wrap" style="margin-top:8px;">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Matéria</th>
+                      <th style="width:110px;">Qtd. Questões</th>
+                      <th style="width:110px;">Valor / Q</th>
+                      <th style="width:110px;">Acertos</th>
+                      <th style="width:100px;">Pontos</th>
+                      <th style="width:80px;">%</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sim-form-itens"></tbody>
+                </table>
+              </div>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px;">
+                <strong id="sim-form-total" style="color:var(--primary);">Total: 0 / 0 pts (0%)</strong>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn btn-ghost" onclick="toggleFormSimulado()">Cancelar</button>
+                  <button type="submit" class="btn btn-primary">Salvar Simulado</button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <!-- HISTÓRICO -->
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Data</th><th>Simulado</th><th>Objetiva</th><th>%</th><th>Redação</th><th>Tempo</th><th></th></tr>
+              </thead>
+              <tbody id="tabela-simulados-historico"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- ANÁLISE DO SIMULADO SELECIONADO -->
+        <div id="simulado-analise-box" class="hidden">
+          <div class="charts-grid">
+            <div class="card">
+              <h3 id="sim-analise-titulo">Desempenho por Matéria (%)</h3>
+              <canvas id="chart-simulado-materias"></canvas>
+            </div>
+            <div class="card">
+              <h3>⚠️ Pontos de Atenção</h3>
+              <div id="sim-pontos-atencao" class="atencao-lista"></div>
+            </div>
+          </div>
+          <div class="card" style="margin-top:16px;">
+            <h3>Evolução da Nota (%) nos Simulados</h3>
+            <canvas id="chart-simulado-evolucao" style="max-height:240px;"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 5: BANCO DE MATÉRIAS -->
       <section id="tab-materias" class="tab-content">
         <div class="card">
           <div class="card-header">
@@ -187,15 +277,15 @@
                   ⇄ Importar / Exportar ▾
                 </button>
                 <div id="menu-excel" class="dropdown-menu hidden">
-                  <button type="button" class="dropdown-item" onclick="baixarModeloExcel(); fecharMenuExcel();" title="Baixa uma planilha modelo vazia no formato certo">
+                  <button type="button" class="dropdown-item" onclick="baixarModeloExcel(); fecharMenuExcel();">
                     📄 Baixar Modelo (.xlsx)
                     <small>Estrutura padrão para preenchimento</small>
                   </button>
-                  <button type="button" class="dropdown-item" onclick="exportarTodasMaterias(); fecharMenuExcel();" title="Exporta todas as matérias atuais desta frente para Excel">
+                  <button type="button" class="dropdown-item" onclick="exportarTodasMaterias(); fecharMenuExcel();">
                     📤 Exportar Matérias (.xlsx)
                     <small>Baixa todo o banco atualizado</small>
                   </button>
-                  <label class="dropdown-item" style="cursor:pointer;" title="Atualiza apenas o que mudou (% ou cobrança) e adiciona novos itens sem duplicar">
+                  <label class="dropdown-item" style="cursor:pointer;">
                     📥 Importar / Atualizar (.xlsx)
                     <small>Evita duplicados comparando chaves</small>
                     <input type="file" id="input-excel" accept=".xlsx,.xls,.csv" onchange="importarExcel(event); fecharMenuExcel();" hidden />
@@ -205,7 +295,6 @@
             </div>
           </div>
 
-          <!-- FORM RECOLHÍVEL -->
           <div id="wrap-form-materia" class="collapsible-form hidden">
             <form id="form-materia" class="inline-form" style="margin-bottom:0;" onsubmit="adicionarMateria(event)">
               <input type="text" id="mat-bloco" placeholder="Bloco (B1)" />
@@ -223,7 +312,6 @@
             </form>
           </div>
 
-          <!-- CARD DE ESTUDO DO DIA (AUTOMÁTICO DO CICLO) -->
           <div id="plano-dia-box" class="plano-dia-box hidden">
             <div class="plano-dia-header">
               <div>
@@ -235,7 +323,6 @@
             <div id="plano-dia-lista" class="plano-dia-lista"></div>
           </div>
 
-          <!-- FILTROS DINÂMICOS -->
           <div class="filter-bar">
             <input type="text" id="filtro-mat-busca" placeholder="🔍 Buscar tópico, subtópico ou bloco..." oninput="renderMateriasTabela()" />
             <select id="filtro-mat-assunto" onchange="renderMateriasTabela()">
@@ -278,7 +365,7 @@
         </div>
       </section>
 
-      <!-- ABA 5: ESTRUTURA DA PROVA / PARETO -->
+      <!-- ABA 6: ESTRUTURA DA PROVA / PARETO -->
       <section id="tab-edital" class="tab-content">
         <div class="card">
           <h3>Estrutura da Prova e Pareto 80/20</h3>
@@ -301,7 +388,7 @@
         </div>
       </section>
 
-      <!-- ABA 6: REVISÕES -->
+      <!-- ABA 7: REVISÕES -->
       <section id="tab-revisoes" class="tab-content">
         <div class="card">
           <div class="card-header">
@@ -360,7 +447,7 @@
       <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.35); padding: 12px; border-radius: 8px;">
         <h4 style="color: #f87171; margin: 0 0 6px 0;">⚠️ Zona de Perigo: Excluir Frente</h4>
         <p style="font-size: 0.85rem; color: var(--muted); margin: 0 0 10px 0;">
-          <strong>Atenção:</strong> excluir esta frente apaga <strong>permanentemente</strong> do banco de dados todas as <strong>matérias, sessões de estudo, histórico de questões, ciclo semanal e pesos do edital</strong>. Um backup completo em <strong>Excel (.xlsx)</strong> será baixado automaticamente antes da exclusão.
+          <strong>Atenção:</strong> excluir esta frente apaga <strong>permanentemente</strong> do banco de dados todas as <strong>matérias, sessões de estudo, simulados, ciclo semanal e pesos do edital</strong>. Um backup completo em <strong>Excel (.xlsx)</strong> será baixado automaticamente antes da exclusão.
         </p>
         <button type="button" class="btn btn-danger" style="width: 100%;" onclick="exportarEExcluirFrente()">
           Exportar Backup (.xlsx) e Excluir Frente
@@ -369,6 +456,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
