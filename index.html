@@ -151,9 +151,23 @@
                 </select>
               </label>
             </div>
-            <label>Matéria / Tópico
-              <select id="sessao-materia" required></select>
-            </label>
+            <div class="form-row" style="grid-template-columns: 1fr 1fr 1fr;">
+              <label>Matéria *
+                <select id="sessao-assunto" required onchange="atualizarSelectTopicosSessao()">
+                  <option value="">Selecione a matéria...</option>
+                </select>
+              </label>
+              <label>Tópico (opcional)
+                <select id="sessao-topico" onchange="atualizarSelectSubtopicosSessao()">
+                  <option value="">Geral / Sem tópico</option>
+                </select>
+              </label>
+              <label>Subtópico (opcional)
+                <select id="sessao-subtopico">
+                  <option value="">Todos / Nenhum</option>
+                </select>
+              </label>
+            </div>
             <div class="form-row">
               <label>Minutos Aplicados <input type="number" id="sessao-minutos" min="1" placeholder="Ex: 60" required /></label>
               <label>Questões Resolvidas <input type="number" id="sessao-resolvidas" min="0" value="0" /></label>
@@ -456,6 +470,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
