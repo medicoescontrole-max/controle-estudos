@@ -331,14 +331,16 @@ function renderPlanoDia() {
 }
 
 function renderMaterias() {
-  const optionsHtml = materias.length
-    ? materias.map(m => `<option value="${m.id}">[${m.bloco || '-'}] ${m.assunto} — ${m.topico}</option>`).join('')
-    : '<option value="">Cadastre matérias no Banco primeiro</option>';
+  const assuntosUnicos = [...new Set(materias.map(m => (m.assunto || '').trim()).filter(Boolean))].sort();
 
-  const selSessao = document.getElementById('sessao-materia');
-  if (selSessao) selSessao.innerHTML = optionsHtml;
+  const selAssuntoSessao = document.getElementById('sessao-assunto');
+  if (selAssuntoSessao) {
+    const atual = selAssuntoSessao.value;
+    selAssuntoSessao.innerHTML = '<option value="">Selecione a matéria...</option>' +
+      assuntosUnicos.map(a => `<option value="${a}" ${a === atual ? 'selected' : ''}>${a}</option>`).join('');
+    atualizarSelectTopicosSessao();
+  }
 
-  const assuntosUnicos = [...new Set(materias.map(m => m.assunto.trim()).filter(Boolean))].sort();
   const selFiltroAssunto = document.getElementById('filtro-mat-assunto');
   if (selFiltroAssunto) {
     const atual = selFiltroAssunto.value;
@@ -348,6 +350,56 @@ function renderMaterias() {
 
   renderMateriasTabela();
   renderPlanoDia();
+}
+
+function atualizarSelectTopicosSessao() {
+  const assunto = document.getElementById('sessao-assunto')?.value || '';
+  const selTopico = document.getElementById('sessao-topico');
+  const selSub = document.getElementById('sessao-subtopico');
+  if (!selTopico || !selSub) return;
+
+  if (!assunto) {
+    selTopico.innerHTML = '<option value="">Geral / Sem tópico</option>';
+    selSub.innerHTML = '<option value="">Todos / Nenhum</option>';
+    return;
+  }
+
+  const keyAss = normKey(assunto);
+  const topicos = [...new Set(
+    materias
+      .filter(m => normKey(m.assunto) === keyAss)
+      .map(m => (m.topico || '').trim())
+      .filter(Boolean)
+  )].sort();
+
+  const atual = selTopico.value;
+  selTopico.innerHTML = '<option value="">Geral / Sem tópico</option>' +
+    topicos.map(t => `<option value="${t}" ${t === atual ? 'selected' : ''}>${t}</option>`).join('');
+  atualizarSelectSubtopicosSessao();
+}
+
+function atualizarSelectSubtopicosSessao() {
+  const assunto = document.getElementById('sessao-assunto')?.value || '';
+  const topico = document.getElementById('sessao-topico')?.value || '';
+  const selSub = document.getElementById('sessao-subtopico');
+  if (!selSub) return;
+
+  if (!assunto || !topico) {
+    selSub.innerHTML = '<option value="">Todos / Nenhum</option>';
+    return;
+  }
+
+  const keyAss = normKey(assunto);
+  const keyTop = normKey(topico);
+  const subs = [...new Set(
+    materias
+      .filter(m => normKey(m.assunto) === keyAss && normKey(m.topico) === keyTop)
+      .map(m => (m.subtopico || '').trim())
+      .filter(Boolean)
+  )].sort();
+
+  selSub.innerHTML = '<option value="">Todos / Nenhum</option>' +
+    subs.map(s => `<option value="${s}">${s}</option>`).join('');
 }
 
 function renderMateriasTabela() {
@@ -585,7 +637,7 @@ function renderCiclo() {
 
   const minFeitosPorDataAssunto = {};
   sessoes.forEach(s => {
-    const ass = matMap[s.materia_id]?.assunto?.toLowerCase();
+    const ass = (matMap[s.materia_id]?.assunto || s.assunto || '').toLowerCase();
     if (!ass) return;
     const key = `${s.data_estudo}|${ass}`;
     minFeitosPorDataAssunto[key] = (minFeitosPorDataAssunto[key] || 0) + (Number(s.minutos_aplicados) || 0);
@@ -1024,9 +1076,29 @@ function renderEdital() {
 // === SESSÕES ===
 async function salvarSessao(e) {
   e.preventDefault();
+  const assunto = document.getElementById('sessao-assunto').value.trim();
+  const topico = document.getElementById('sessao-topico').value.trim();
+  const subtopico = document.getElementById('sessao-subtopico').value.trim();
+
+  if (!assunto) { alert('Selecione pelo menos a matéria.'); return; }
+
+  let materiaId = null;
+  if (topico) {
+    const keyAss = normKey(assunto);
+    const keyTop = normKey(topico);
+    const keySub = normKey(subtopico);
+    const match = materias.find(m =>
+      normKey(m.assunto) === keyAss &&
+      normKey(m.topico) === keyTop &&
+      (subtopico ? normKey(m.subtopico) === keySub : true)
+    );
+    materiaId = match ? match.id : null;
+  }
+
   const payload = {
     frente_id: frenteAtiva.id,
-    materia_id: document.getElementById('sessao-materia').value,
+    assunto,
+    materia_id: materiaId,
     data_estudo: document.getElementById('sessao-data').value,
     tipo: document.getElementById('sessao-tipo').value,
     minutos_aplicados: Number(document.getElementById('sessao-minutos').value),
@@ -1034,9 +1106,13 @@ async function salvarSessao(e) {
     questoes_corretas: Number(document.getElementById('sessao-corretas').value) || 0,
     observacao: document.getElementById('sessao-obs').value.trim()
   };
-  await db.from('sessoes_estudo').insert([payload]);
+
+  const { error } = await db.from('sessoes_estudo').insert([payload]);
+  if (error) { alert('Erro ao salvar sessão: ' + error.message); return; }
+
   e.target.reset();
   document.getElementById('sessao-data').valueAsDate = new Date();
+  atualizarSelectTopicosSessao();
   carregarDadosFrente();
 }
 
@@ -1051,10 +1127,13 @@ function renderSessoes() {
   const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
   document.getElementById('tabela-sessoes').innerHTML = sessoes.slice(0, 30).map(s => {
     const m = matMap[s.materia_id];
+    const label = m
+      ? `${m.assunto} — ${m.topico}${m.subtopico ? ` (${m.subtopico})` : ''}`
+      : (s.assunto ? `${s.assunto} (Geral)` : '-');
     const pct = s.questoes_resolvidas > 0 ? Math.round((s.questoes_corretas / s.questoes_resolvidas) * 100) + '%' : '-';
     return `<tr>
       <td>${s.data_estudo}</td>
-      <td>${m ? `${m.assunto} — ${m.topico}` : '-'}</td>
+      <td>${label}</td>
       <td>${s.tipo}</td>
       <td>${fmtMin(s.minutos_aplicados)}</td>
       <td>${s.questoes_corretas}/${s.questoes_resolvidas}</td>
@@ -1109,11 +1188,11 @@ function renderDashboard() {
   materias.forEach(m => { if (!porAssunto[m.assunto]) porAssunto[m.assunto] = { min: 0, q: 0, c: 0 }; });
   const matMap = Object.fromEntries(materias.map(m => [m.id, m]));
   sessoes.forEach(s => {
-    const m = matMap[s.materia_id];
-    if (m && porAssunto[m.assunto]) {
-      porAssunto[m.assunto].min += s.minutos_aplicados;
-      porAssunto[m.assunto].q += s.questoes_resolvidas;
-      porAssunto[m.assunto].c += s.questoes_corretas;
+    const ass = matMap[s.materia_id]?.assunto || s.assunto;
+    if (ass && porAssunto[ass]) {
+      porAssunto[ass].min += s.minutos_aplicados;
+      porAssunto[ass].q += s.questoes_resolvidas;
+      porAssunto[ass].c += s.questoes_corretas;
     }
   });
 
@@ -1268,7 +1347,7 @@ function exportarBackupCompletoFrente() {
 
   const matMap = Object.fromEntries(materias.map(m => [m.id, `${m.assunto} — ${m.topico}`]));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sessoes.map(s => ({
-    Data: s.data_estudo, Matéria_Tópico: matMap[s.materia_id] || s.materia_id, Tipo: s.tipo,
+    Data: s.data_estudo, Matéria_Tópico: matMap[s.materia_id] || s.assunto || s.materia_id, Tipo: s.tipo,
     Minutos: s.minutos_aplicados, Questões_Resolvidas: s.questoes_resolvidas, Questões_Corretas: s.questoes_corretas, Observação: s.observacao || ''
   }))), 'Sessoes_Estudo');
 
